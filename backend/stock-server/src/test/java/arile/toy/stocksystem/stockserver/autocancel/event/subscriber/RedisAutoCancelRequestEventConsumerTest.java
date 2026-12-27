@@ -47,7 +47,9 @@ class RedisAutoCancelRequestEventConsumerTest {
         assertThat(ReflectionTestUtils.getField(sut, "streamKey")).isEqualTo("auto-cancel-1");
         assertThat(ReflectionTestUtils.getField(sut, "group")).isEqualTo("auto-cancel-group");
         assertThat(ReflectionTestUtils.getField(sut, "eventType")).isEqualTo("AUTO_CANCEL_CREATED");
-        assertThat(ReflectionTestUtils.getField(sut, "keyNamespace")).isEqualTo("autoCancel");
+        // 키 구분자는 공통 기반 클래스에서 처리 상태·재시도 키 접두사로 만들어 둔다 (processed:{구분자}:{스트림}:)
+        assertThat(sut.processedKeyPrefix()).startsWith("processed:autoCancel:");
+        assertThat(ReflectionTestUtils.getField(sut, "retryKeyPrefix").toString()).startsWith("retry:autoCancel:");
         assertThat(ReflectionTestUtils.getField(sut, "dlqStreamKey")).isEqualTo("auto-cancel-dlq");
     }
 
