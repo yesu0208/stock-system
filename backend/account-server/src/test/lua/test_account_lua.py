@@ -124,3 +124,15 @@ def test_leverage_buy_settle_once(r):
     assert int(r.hget("account:u1", "availableCash")) == 2000
     # 표시 키 없이 호출 → 예약 부족이면 0
     assert run(r, "settleLeverageBuyScript", ["account:u1"], [9_999_999, 0]) == 0
+
+
+def test_cash_scripts_optional_key(r):
+    seed(r, available=1000, reserved=5000)
+    # 표시 키 없이 호출 → 매번 반영
+    assert run(r, "debitAvailableCashScript", ["account:u1"], [100]) == 1
+    assert run(r, "debitAvailableCashScript", ["account:u1"], [100]) == 1
+    assert int(r.hget("account:u1", "availableCash")) == 800
+    # 표시 키와 함께 → 한 번만
+    assert run(r, "creditAvailableCashScript", ["account:u1", "kc"], [50, TTL]) == 1
+    assert run(r, "creditAvailableCashScript", ["account:u1", "kc"], [50, TTL]) == 2
+    assert int(r.hget("account:u1", "availableCash")) == 850

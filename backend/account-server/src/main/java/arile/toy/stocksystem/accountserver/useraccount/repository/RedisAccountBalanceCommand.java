@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.accountserver.useraccount.repository;
 
+import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -60,6 +61,45 @@ public class RedisAccountBalanceCommand implements AccountBalanceCommand {
         Long result = redisTemplate.execute(
                 debitAvailableCashScript, List.of(key(username)), String.valueOf(amount));
         return result != null && result == 1L;
+    }
+
+    // 반영 표시 키를 KEYS[2] 로 넘겨 Lua 가 한 번만 반영 (이미 반영된 키면 2 반환 → 성공으로 취급)
+    @Override
+    public boolean settleLeverageBuy(String username, long reservedDecrease, long availableIncrease, String appliedKey) {
+        Long result = redisTemplate.execute(
+                settleLeverageBuyScript,
+                List.of(key(username), appliedKey),
+                String.valueOf(reservedDecrease),
+                String.valueOf(availableIncrease),
+                String.valueOf(AppliedTradeKey.TTL_SECONDS)
+        );
+        return isApplied(result);
+    }
+
+    @Override
+    public boolean creditAvailableCash(String username, long amount, String appliedKey) {
+        Long result = redisTemplate.execute(
+                creditAvailableCashScript,
+                List.of(key(username), appliedKey),
+                String.valueOf(amount),
+                String.valueOf(AppliedTradeKey.TTL_SECONDS)
+        );
+        return isApplied(result);
+    }
+
+    @Override
+    public boolean debitAvailableCash(String username, long amount, String appliedKey) {
+        Long result = redisTemplate.execute(
+                debitAvailableCashScript,
+                List.of(key(username), appliedKey),
+                String.valueOf(amount),
+                String.valueOf(AppliedTradeKey.TTL_SECONDS)
+        );
+        return isApplied(result);
+    }
+
+    private static boolean isApplied(Long result) {
+        return result != null && (result == 1L || result == 2L);
     }
 
     private boolean execute(DefaultRedisScript<Long> script, String username, int quantity, String stockCode) {

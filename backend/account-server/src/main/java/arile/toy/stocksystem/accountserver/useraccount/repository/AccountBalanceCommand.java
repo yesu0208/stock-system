@@ -18,4 +18,18 @@ public interface AccountBalanceCommand {
      * reserveCash와 달리 잔액 검증 후 실패 반환하는 방식이 아니다.
      */
     boolean debitAvailableCash(String username, long amount);
+
+    /**
+     * 같은 작업은 한 번만 반영하는 버전.
+     * DB 트랜잭션 안에서 실행되는 Redis 반영(체결·이자·청산)은 DB 커밋이 실패해 재시도되면 두 번 반영될 수 있으므로,
+     * 반영 표시 키(appliedKey, {@link arile.toy.stocksystem.accountserver.trade.AppliedTradeKey})를 함께 넘긴다.
+     * 이미 반영된 키면 아무것도 하지 않고 true 를 반환한다.
+     */
+    boolean settleLeverageBuy(String username, long reservedDecrease, long availableIncrease, String appliedKey);
+
+    /** {@link #creditAvailableCash(String, long)} 의 한 번만 반영 버전 */
+    boolean creditAvailableCash(String username, long amount, String appliedKey);
+
+    /** {@link #debitAvailableCash(String, long)} 의 한 번만 반영 버전 */
+    boolean debitAvailableCash(String username, long amount, String appliedKey);
 }

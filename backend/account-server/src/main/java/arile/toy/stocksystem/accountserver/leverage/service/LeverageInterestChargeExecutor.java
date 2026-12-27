@@ -2,6 +2,7 @@ package arile.toy.stocksystem.accountserver.leverage.service;
 
 import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntity;
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
+import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
@@ -51,7 +52,9 @@ public class LeverageInterestChargeExecutor {
 
         userAccountRepository.save(account);
 
-        boolean debited = accountBalanceCommand.debitAvailableCash(username, interestAmount);
+        // 같은 포지션·같은 청구 기준일 이자는 Redis 에 한 번만 차감 (DB 커밋 실패 후 재시도 대비)
+        boolean debited = accountBalanceCommand.debitAvailableCash(username, interestAmount,
+                AppliedTradeKey.ofOperation("interest", positionId + ":" + chargedThrough));
         if (!debited) {
             log.error("Redis availableCash debit failed for leverage interest. username={}, stockCode={}, interest={}",
                     username, stockCode, interestAmount);

@@ -126,4 +126,40 @@ class RedisAccountBalanceCommandTest {
 
         assertThat(command.debitAvailableCash(USERNAME, 200L)).isEqualTo(expected);
     }
+
+    // ===================== 반영 완료 키 버전 =====================
+
+    private static final String APPLIED_KEY = "account:applied:liquidation:7";
+    private static final String TTL = String.valueOf(arile.toy.stocksystem.accountserver.trade.AppliedTradeKey.TTL_SECONDS);
+    private static final List<String> APPLIED_KEYS = List.of("account:" + USERNAME, APPLIED_KEY);
+
+    @ParameterizedTest(name = "스크립트 결과={0} → {1}")
+    @CsvSource({"1, true", "2, true", "0, false", ", false"})
+    @DisplayName("settleLeverageBuy(반영 키): KEYS 에 반영 키를 넣고 TTL 을 마지막 인자로 넘긴다. 2(이미 반영)도 성공")
+    void settleLeverageBuyWithAppliedKey(Long result, boolean expected) {
+        given(redisTemplate.execute(eq(settleLeverageBuyScript), eq(APPLIED_KEYS), eq("3000"), eq("1000"), eq(TTL)))
+                .willReturn(result);
+
+        assertThat(command.settleLeverageBuy(USERNAME, 3000L, 1000L, APPLIED_KEY)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "스크립트 결과={0} → {1}")
+    @CsvSource({"1, true", "2, true", "0, false", ", false"})
+    @DisplayName("creditAvailableCash(반영 키): 재시도로 같은 키가 다시 오면 2 → 성공으로 보고 다시 더하지 않는다")
+    void creditAvailableCashWithAppliedKey(Long result, boolean expected) {
+        given(redisTemplate.execute(eq(creditAvailableCashScript), eq(APPLIED_KEYS), eq("700"), eq(TTL)))
+                .willReturn(result);
+
+        assertThat(command.creditAvailableCash(USERNAME, 700L, APPLIED_KEY)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "스크립트 결과={0} → {1}")
+    @CsvSource({"1, true", "2, true", "0, false", ", false"})
+    @DisplayName("debitAvailableCash(반영 키): 반영 키와 TTL 을 함께 넘긴다")
+    void debitAvailableCashWithAppliedKey(Long result, boolean expected) {
+        given(redisTemplate.execute(eq(debitAvailableCashScript), eq(APPLIED_KEYS), eq("200"), eq(TTL)))
+                .willReturn(result);
+
+        assertThat(command.debitAvailableCash(USERNAME, 200L, APPLIED_KEY)).isEqualTo(expected);
+    }
 }

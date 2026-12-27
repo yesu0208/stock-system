@@ -246,20 +246,38 @@ public class AccountLuaConfig {
         """, Long.class);
     }
 
+    /** 가용현금 증가. KEYS[2](반영 표시 키)를 주면 한 번만 반영. ARGV[1] 금액, ARGV[2] TTL(초) */
     @Bean
     public DefaultRedisScript<Long> creditAvailableCashScript() {
         return new DefaultRedisScript<>("""
+            if #KEYS >= 2 and redis.call('EXISTS', KEYS[2]) == 1 then
+                return 2
+            end
+
             local amount = tonumber(ARGV[1])
             redis.call('HINCRBY', KEYS[1], 'availableCash', amount)
+
+            if #KEYS >= 2 then
+                redis.call('SET', KEYS[2], '1', 'EX', tonumber(ARGV[2]))
+            end
             return 1
         """, Long.class);
     }
 
+    /** 가용현금 무조건 차감. KEYS[2](반영 표시 키)를 주면 한 번만 반영. ARGV[1] 금액, ARGV[2] TTL(초) */
     @Bean
     public DefaultRedisScript<Long> debitAvailableCashScript() {
         return new DefaultRedisScript<>("""
+            if #KEYS >= 2 and redis.call('EXISTS', KEYS[2]) == 1 then
+                return 2
+            end
+
             local amount = tonumber(ARGV[1])
-            redis.call('HINCRBY', KEYS[1], 'availableCash', -amount)
+            redis.call('HINCRBY', KEYS[1], 'availableCash', 0 - amount)
+
+            if #KEYS >= 2 then
+                redis.call('SET', KEYS[2], '1', 'EX', tonumber(ARGV[2]))
+            end
             return 1
         """, Long.class);
     }
