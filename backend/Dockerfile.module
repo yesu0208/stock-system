@@ -24,6 +24,15 @@ FROM eclipse-temurin:21-jre
 ARG MODULE
 WORKDIR /app
 
-COPY --from=build /app/${MODULE}/build/libs/*.jar app.jar
+# root 가 아닌 app 사용자로 실행 (UID/GID 10001 고정 → 호스트·볼륨 권한을 숫자로 맞추기 쉬움)
+# /app/uploads 를 미리 만들어 두면 새 named volume(bff-uploads)이 이 소유권을 그대로 물려받는다
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /app/uploads \
+    && chown -R app:app /app
+
+COPY --from=build --chown=app:app /app/${MODULE}/build/libs/*.jar app.jar
+
+USER app
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

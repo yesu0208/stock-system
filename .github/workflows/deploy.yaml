@@ -17,6 +17,11 @@ on:
         description: '배포 대상 (bff-server, account-server, frontend 를 쉼표로 구분, 또는 all / stock-server 는 이미지 빌드만)'
         required: true
         default: 'all'
+      # 장 운영 시간에도 서버를 강제로 배포하는 옵션 (deploy-stock.yaml 과 같은 방식)
+      force:
+        description: '장 운영 시간(평일 08:40~20:15 KST)에도 bff/account 를 강제 배포 (주의: 1~2분 주문 실패)'
+        type: boolean
+        default: false
 
 # 배포 워크플로끼리 동시에 실행되지 않도록 (deploy-stock.yaml 과 같은 그룹)
 concurrency:
@@ -76,6 +81,7 @@ jobs:
           STOCK: ${{ steps.filter.outputs.stock }}
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           COMPOSE: ${{ steps.filter.outputs.compose }}
+          FORCE: ${{ inputs.force }}
         run: |
           build=()
           servers=()
@@ -95,6 +101,20 @@ jobs:
             [[ "$STOCK" == "true" || "$COMMON" == "true" ]]   && build+=(stock-server)
             [[ "$COMPOSE" == "true" ]]                         && servers+=(bff-server account-server)
             [[ "$FRONTEND" == "true" ]]                        && frontend=true
+          fi
+
+          # 장 운영 시간(평일 08:40~20:15 KST)에는 bff/account 재시작을 보류한다 (재시작 중 1~2분 주문 실패)
+          # 이미지는 그대로 빌드·push 해 두고 장 마감 후 Run workflow 로 배포. 프론트는 링크 교체라 무중단이므로 계속 배포
+          dow=$(TZ=Asia/Seoul date +%u)
+          hm=$(TZ=Asia/Seoul date +%H%M)
+          if [ "${#servers[@]}" -gt 0 ] && [ "$dow" -le 5 ] \
+             && [ "$((10#$hm))" -ge 840 ] && [ "$((10#$hm))" -le 2015 ]; then
+            if [ "$FORCE" = "true" ]; then
+              echo "::warning::장 운영 시간이지만 force 로 서버를 배포합니다: ${servers[*]}"
+            else
+              echo "::warning::장 운영 시간이라 서버 배포를 보류합니다: ${servers[*]} (장 마감 후 Run workflow 로 배포)"
+              servers=()
+            fi
           fi
 
           build_json=$(printf '%s\n' "${build[@]}" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
@@ -210,12 +230,30 @@ jobs:
           fi
 
           if [ "$FRONTEND" = "true" ]; then
+            # 빌드 중이나 빌드가 실패해도 기존 화면을 유지: 새 릴리스 폴더에 복사한 뒤 심볼릭 링크를 원자 교체
+            # /var/www/stock-system → /var/www/stock-system-releases/<커밋>-<실행번호>-<재시도번호> (최근 3개 보관, 롤백 = 링크 되돌리기)
+            # 같은 커밋을 다시 배포하거나 재실행해도 지금 서비스 중인 폴더를 덮어쓰지 않도록 실행·재시도 번호를 붙인다
             script+=$(cat <<EOF
 
-          echo "== 프론트 빌드 및 교체"
-          run "cd frontend && npm ci && npm run build"
-          rm -rf /var/www/stock-system/*
-          cp -r ${APP_DIR}/frontend/dist/* /var/www/stock-system/
+          echo "== 프론트 빌드 및 원자 교체"
+          REL_DIR=/var/www/stock-system-releases/${GITHUB_SHA::7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}
+          FE_DIST=${APP_DIR}/frontend/dist
+          EOF
+          )
+            script+=$(cat <<'EOF'
+
+          run "cd frontend && npm ci && nice -n 10 npm run build"
+          mkdir -p /var/www/stock-system-releases
+          mkdir -p "$REL_DIR"
+          cp -r "$FE_DIST"/. "$REL_DIR"/
+          # 최초 1회: 기존 실제 폴더를 릴리스 폴더로 옮김
+          if [ -d /var/www/stock-system ] && [ ! -L /var/www/stock-system ]; then
+            mv /var/www/stock-system "/var/www/stock-system-releases/legacy-$(date +%Y%m%d%H%M%S)"
+          fi
+          ln -sfn "$REL_DIR" /var/www/stock-system.tmp
+          mv -Tf /var/www/stock-system.tmp /var/www/stock-system
+          echo "현재 프론트: $(readlink -f /var/www/stock-system)"
+          ls -1dt /var/www/stock-system-releases/*/ | tail -n +4 | xargs -r rm -rf
           EOF
           )
           fi
