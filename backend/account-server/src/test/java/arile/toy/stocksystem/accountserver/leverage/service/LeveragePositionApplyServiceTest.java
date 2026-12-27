@@ -7,8 +7,10 @@ import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionR
 import arile.toy.stocksystem.accountserver.trade.dto.TradeType;
 import arile.toy.stocksystem.accountserver.trade.event.TradeExecutedEvent;
 import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
+import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
+import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -43,9 +45,13 @@ class LeveragePositionApplyServiceTest {
     @Mock private AccountMarginStatusSyncer accountMarginStatusSyncer;
     @Mock private AccountBalanceCommand accountBalanceCommand;
     @Mock private TradeCostCalculator tradeCostCalculator;
+    @Mock private UserAccountRedisRepository userAccountRedisRepository;
 
     @InjectMocks
     private LeveragePositionApplyService service;
+
+    // 체결별 Redis '반영 완료' 키 (fixture 의 tradeId = 1)
+    private static final String TRADE_KEY = "account:applied:trade:" + STOCK_CODE + ":1";
 
     // ===================== fixture =====================
 
@@ -93,7 +99,7 @@ class LeveragePositionApplyServiceTest {
             givenFee();
             UserAccountEntity account = givenAccount(1_000_000L);
             givenPosition(null);
-            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L)).willReturn(true);
+            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L, TRADE_KEY)).willReturn(true);
 
             service.applyLeverageBuy(event, RATIO);
 
@@ -112,7 +118,7 @@ class LeveragePositionApplyServiceTest {
 
             verify(redisSyncer).sync(saved);
             // 해제할 예약분 = 예약 증거금 + 예약 수수료, 환급액 = 증거금 차액 + 수수료 차액
-            verify(accountBalanceCommand).settleLeverageBuy(USERNAME, 350_105L, 5_002L);
+            verify(accountBalanceCommand).settleLeverageBuy(USERNAME, 350_105L, 5_002L, TRADE_KEY);
         }
 
         @Test
@@ -122,7 +128,7 @@ class LeveragePositionApplyServiceTest {
             givenAccount(1_000_000L);
             LeveragePositionEntity existing = position(5, 350_000L, 350_050L); // 대출 175,000
             givenPosition(existing);
-            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L)).willReturn(true);
+            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L, TRADE_KEY)).willReturn(true);
 
             service.applyLeverageBuy(event, RATIO);
 
@@ -142,11 +148,11 @@ class LeveragePositionApplyServiceTest {
             givenFee();
             givenAccount(1_000_000L);
             givenPosition(null);
-            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 0L, -345_000L - 103L)).willReturn(true);
+            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 0L, -345_000L - 103L, TRADE_KEY)).willReturn(true);
 
             service.applyLeverageBuy(noReserveEvent, RATIO);
 
-            verify(accountBalanceCommand).settleLeverageBuy(USERNAME, 0L, -345_103L);
+            verify(accountBalanceCommand).settleLeverageBuy(USERNAME, 0L, -345_103L, TRADE_KEY);
         }
 
         @Test
@@ -183,7 +189,7 @@ class LeveragePositionApplyServiceTest {
             givenFee();
             givenAccount(1_000_000L);
             givenPosition(null);
-            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L)).willReturn(false);
+            given(accountBalanceCommand.settleLeverageBuy(USERNAME, 350_105L, 5_002L, TRADE_KEY)).willReturn(false);
 
             assertThatThrownBy(() -> service.applyLeverageBuy(event, RATIO))
                     .isInstanceOf(IllegalStateException.class)
@@ -214,7 +220,7 @@ class LeveragePositionApplyServiceTest {
             LeveragePositionEntity position = position(10, 700_000L, 700_100L); // 대출 350,000
             givenPosition(position);
             // 상환 대출금 350,000 × 4/10 = 140,000 → 순수익 284,000 - 140,000 - 610 = 143,390
-            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L)).willReturn(true);
+            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L, TRADE_KEY)).willReturn(true);
 
             service.applyLeverageSell(event, RATIO);
 
@@ -230,7 +236,7 @@ class LeveragePositionApplyServiceTest {
 
             verify(leveragePositionRepository, never()).delete(any());
             verifyNoInteractions(accountMarginStatusSyncer);
-            verify(accountBalanceCommand).creditAvailableCash(USERNAME, 143_390L);
+            verify(accountBalanceCommand).creditAvailableCash(USERNAME, 143_390L, TRADE_KEY);
         }
 
         @Test
@@ -240,7 +246,7 @@ class LeveragePositionApplyServiceTest {
             givenAccount(100_000L);
             LeveragePositionEntity position = position(4, 280_000L, 280_040L); // 대출 140,000
             givenPosition(position);
-            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L)).willReturn(true);
+            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L, TRADE_KEY)).willReturn(true);
 
             service.applyLeverageSell(event, RATIO);
 
@@ -252,7 +258,36 @@ class LeveragePositionApplyServiceTest {
 
             verify(leveragePositionRepository, never()).save(any());
             verify(redisSyncer, never()).sync(any());
-            verify(accountBalanceCommand).creditAvailableCash(USERNAME, 143_390L);
+            verify(accountBalanceCommand).creditAvailableCash(USERNAME, 143_390L, TRADE_KEY);
+        }
+
+        @Test
+        @DisplayName("손실로 잔고가 음수가 되면 NORMAL 계좌를 NEGATIVE 로 전환하고 Redis 상태도 맞춘다")
+        void whenBalanceNegative_convertsToNegative() {
+            givenCost();
+            UserAccountEntity account = givenAccount(-200_000L);
+            givenPosition(position(10, 700_000L, 700_100L));
+            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L, TRADE_KEY)).willReturn(true);
+
+            service.applyLeverageSell(event, RATIO);
+
+            assertThat(account.getBalance()).isEqualTo(-200_000L + 143_390L);
+            assertThat(account.getAccountStatus()).isEqualTo(AccountStatus.NEGATIVE);
+            verify(userAccountRedisRepository).saveAccountStatus(USERNAME, "NEGATIVE");
+        }
+
+        @Test
+        @DisplayName("잔고가 0 이상이면 상태를 바꾸지 않는다")
+        void whenBalanceNotNegative_keepsNormal() {
+            givenCost();
+            UserAccountEntity account = givenAccount(100_000L);
+            givenPosition(position(10, 700_000L, 700_100L));
+            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L, TRADE_KEY)).willReturn(true);
+
+            service.applyLeverageSell(event, RATIO);
+
+            assertThat(account.getAccountStatus()).isEqualTo(AccountStatus.NORMAL);
+            verifyNoInteractions(userAccountRedisRepository);
         }
 
         @Test
@@ -302,7 +337,7 @@ class LeveragePositionApplyServiceTest {
             givenCost();
             givenAccount(100_000L);
             givenPosition(position(10, 700_000L, 700_100L));
-            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L)).willReturn(false);
+            given(accountBalanceCommand.creditAvailableCash(USERNAME, 143_390L, TRADE_KEY)).willReturn(false);
 
             assertThatThrownBy(() -> service.applyLeverageSell(event, RATIO))
                     .isInstanceOf(IllegalStateException.class)

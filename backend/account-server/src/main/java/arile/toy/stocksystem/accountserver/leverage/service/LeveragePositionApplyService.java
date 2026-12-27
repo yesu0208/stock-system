@@ -4,15 +4,20 @@ import arile.toy.stocksystem.accountserver.leverage.dto.LeverageRatio;
 import arile.toy.stocksystem.accountserver.leverage.dto.MarginStatus;
 import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntity;
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
+import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import arile.toy.stocksystem.accountserver.trade.event.TradeExecutedEvent;
 import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
+import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
+import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +30,7 @@ public class LeveragePositionApplyService {
     private final AccountMarginStatusSyncer accountMarginStatusSyncer;
     private final AccountBalanceCommand accountBalanceCommand;
     private final TradeCostCalculator tradeCostCalculator;
+    private final UserAccountRedisRepository userAccountRedisRepository;   // NEGATIVE 상태 동기화
 
     /**
      * 레버리지 매수 체결 반영.
@@ -73,8 +79,10 @@ public class LeveragePositionApplyService {
         redisSyncer.sync(position);
 
         // 해제할 예약분에 feeReserved 포함, 환급할 차액에 feeRefund 포함
+        // 반영 표시 키로 재시도 이중 반영 방지
         boolean settled = accountBalanceCommand.settleLeverageBuy(
-                event.username(), orderMarginAmount + feeReserved, marginRefund + feeRefund);
+                event.username(), orderMarginAmount + feeReserved, marginRefund + feeRefund,
+                AppliedTradeKey.ofTrade(event.stockCode(), event.tradeId()));
         if (!settled) {
             log.error("Redis reservedCash settlement failed for leverage buy. username={}, stockCode={}, orderMarginAmount={}",
                     event.username(), event.stockCode(), orderMarginAmount);
@@ -127,6 +135,16 @@ public class LeveragePositionApplyService {
         long netProceeds = tradeAmount - repaidLoanAmount - totalCost; // 수수료+세금도 차감
 
         account.setBalance(account.getBalance() + netProceeds);
+
+        // 손실이 증거금을 넘어 잔액이 음수가 되면 NEGATIVE 로 전환
+        // (강제 청산·이자 청구와 같은 규칙. NORMAL 로 남으면 음수 정리 배치가 NEGATIVE 계좌만 조회해서 영구히 방치됨)
+        if (account.getBalance() < 0 && account.getAccountStatus() == AccountStatus.NORMAL) {
+            account.changeAccountStatus(AccountStatus.NEGATIVE, LocalDate.now());
+            userAccountRedisRepository.saveAccountStatus(event.username(), AccountStatus.NEGATIVE.name());
+            log.warn("Account converted to NEGATIVE after leverage sell. username={}, balanceAfter={}",
+                    event.username(), account.getBalance());
+        }
+
         userAccountRepository.save(account);
 
         if (position.isEmpty()) {
@@ -138,7 +156,9 @@ public class LeveragePositionApplyService {
             redisSyncer.sync(position);
         }
 
-        boolean credited = accountBalanceCommand.creditAvailableCash(event.username(), netProceeds);
+        // 반영 표시 키로 재시도 이중 반영 방지
+        boolean credited = accountBalanceCommand.creditAvailableCash(event.username(), netProceeds,
+                AppliedTradeKey.ofTrade(event.stockCode(), event.tradeId()));
         if (!credited) {
             log.error("Redis availableCash credit failed for leverage sell. username={}, stockCode={}, netProceeds={}",
                     event.username(), event.stockCode(), netProceeds);
