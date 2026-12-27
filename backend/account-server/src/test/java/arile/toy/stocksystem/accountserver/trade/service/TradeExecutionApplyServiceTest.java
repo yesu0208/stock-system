@@ -13,7 +13,6 @@ import arile.toy.stocksystem.accountserver.trade.event.TradeExecutedEvent;
 import arile.toy.stocksystem.accountserver.trade.repository.AppliedTradeRepository;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
-import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.userstock.entity.UserStockEntity;
 import arile.toy.stocksystem.accountserver.userstock.repository.UserStockRepository;
@@ -50,6 +49,8 @@ class TradeExecutionApplyServiceTest {
 
     private static final String USERNAME = "user1";
     private static final String STOCK_CODE = "005930";
+    // 체결별 Redis '반영 완료' 키 (fixture 의 tradeId = 1)
+    private static final String APPLIED_KEY = "account:applied:trade:" + STOCK_CODE + ":1";
 
     @Mock private UserAccountRepository userAccountRepository;
     @Mock private UserStockRepository userStockRepository;
@@ -58,7 +59,6 @@ class TradeExecutionApplyServiceTest {
     @Mock private UserRankRepository userRankRepository;
     @Mock private LeveragePositionApplyService leveragePositionApplyService;
     @Mock private TradeCostCalculator tradeCostCalculator;
-    @Mock private AccountBalanceCommand accountBalanceCommand;
     @Mock private RankUpdatedPublisher rankUpdatedPublisher;
     @Mock private AppliedTradeRepository appliedTradeRepository;
 
@@ -115,7 +115,7 @@ class TradeExecutionApplyServiceTest {
             verify(appliedTradeRepository, never()).saveAndFlush(any());
             verifyNoInteractions(userAccountRepository, userStockRepository, tradeCommand,
                     leveragePositionApplyService, userRankRepository, accountUpdateEventPublisher,
-                    accountBalanceCommand, rankUpdatedPublisher);
+                    rankUpdatedPublisher);
         }
 
         @Test
@@ -199,14 +199,14 @@ class TradeExecutionApplyServiceTest {
             givenAccount(1_000_000L);
             givenStock(null);
             given(tradeCommand.applyBuyTrade(anyString(), anyString(), anyInt(),
-                    anyLong(), anyLong(), anyLong(), anyLong())).willReturn(true);
+                    anyLong(), anyLong(), anyInt(), anyLong(), anyLong(), anyString())).willReturn(true);
             givenRank(true);
 
             service.apply(event);
 
             verifyNoInteractions(leveragePositionApplyService);
             verify(tradeCommand).applyBuyTrade(anyString(), anyString(), anyInt(),
-                    anyLong(), anyLong(), anyLong(), anyLong());
+                    anyLong(), anyLong(), anyInt(), anyLong(), anyLong(), anyString());
         }
     }
 
@@ -227,7 +227,7 @@ class TradeExecutionApplyServiceTest {
 
         private void givenRedisResult(boolean result) {
             given(tradeCommand.applyBuyTrade(anyString(), anyString(), anyInt(),
-                    anyLong(), anyLong(), anyLong(), anyLong())).willReturn(result);
+                    anyLong(), anyLong(), anyInt(), anyLong(), anyLong(), anyString())).willReturn(result);
         }
 
         @Test
@@ -251,8 +251,9 @@ class TradeExecutionApplyServiceTest {
             verify(userStockRepository).save(stock);
 
             // 해제할 예약금 = 주문금액 + 예약 수수료, 환급액 = 가격차 + 수수료 차액
+            // 이번 체결 수량(10)을 함께 넘겨 가용 수량을 '기존 가용 + 체결 수량'으로 계산
             verify(tradeCommand).applyBuyTrade(USERNAME, STOCK_CODE, 15,
-                    1_040_000L, 1_040_153L, 700_105L, 10_002L);
+                    1_040_000L, 1_040_153L, 10, 700_105L, 10_002L, APPLIED_KEY);
             verify(accountUpdateEventPublisher).publish(USERNAME);
         }
 
@@ -277,7 +278,7 @@ class TradeExecutionApplyServiceTest {
             assertThat(saved.getCostAmount()).isEqualTo(690_103L);
 
             verify(tradeCommand).applyBuyTrade(USERNAME, STOCK_CODE, 10,
-                    690_000L, 690_103L, 700_105L, 10_002L);
+                    690_000L, 690_103L, 10, 700_105L, 10_002L, APPLIED_KEY);
         }
 
         @Test
@@ -294,7 +295,7 @@ class TradeExecutionApplyServiceTest {
             service.apply(noFeeEvent);
 
             verify(tradeCommand).applyBuyTrade(USERNAME, STOCK_CODE, 10,
-                    690_000L, 690_103L, 700_000L, 10_000L - 103L);
+                    690_000L, 690_103L, 10, 700_000L, 10_000L - 103L, APPLIED_KEY);
         }
 
         @Test
@@ -373,18 +374,18 @@ class TradeExecutionApplyServiceTest {
 
         private void givenRedisResult(boolean result) {
             given(tradeCommand.applySellTrade(anyString(), anyString(), anyInt(),
-                    anyLong(), anyLong(), anyLong(), anyLong())).willReturn(result);
+                    anyLong(), anyLong(), anyLong(), anyString())).willReturn(result);
         }
 
         @Test
-        @DisplayName("일부 매도 시 수량 비례로 매입금액·원가를 줄이고, 비용을 뺀 대금을 잔고에 더한 뒤 비용을 Redis에서 차감한다")
+        // 비용 차감을 따로 하지 않고 '체결대금 - 비용'을 Lua 한 번으로 더함
+        @DisplayName("일부 매도 시 수량 비례로 매입금액·원가를 줄이고, 비용을 뺀 대금을 DB·Redis에 한 번에 더한다")
         void partialSell() {
             givenCost(42L, 511L);
             UserAccountEntity account = givenAccount(100_000L);
             UserStockEntity stock = UserStockEntity.of(USERNAME, STOCK_CODE, 700_000L, 700_100L, 10);
             givenStock(stock);
             givenRedisResult(true);
-            given(accountBalanceCommand.debitAvailableCash(USERNAME, 553L)).willReturn(true);
             givenRank(true);
 
             service.apply(event);
@@ -399,8 +400,7 @@ class TradeExecutionApplyServiceTest {
             verify(userStockRepository, never()).delete(any());
 
             verify(tradeCommand).applySellTrade(USERNAME, STOCK_CODE, 6,
-                    420_000L, 420_060L, 280_000L, 4_000L);
-            verify(accountBalanceCommand).debitAvailableCash(USERNAME, 553L);
+                    420_000L, 420_060L, 284_000L - 553L, APPLIED_KEY);
             verify(accountUpdateEventPublisher).publish(USERNAME);
         }
 
@@ -412,7 +412,6 @@ class TradeExecutionApplyServiceTest {
             UserStockEntity stock = UserStockEntity.of(USERNAME, STOCK_CODE, 280_000L, 280_040L, 4);
             givenStock(stock);
             givenRedisResult(true);
-            given(accountBalanceCommand.debitAvailableCash(USERNAME, 553L)).willReturn(true);
             givenRank(true);
 
             service.apply(event);
@@ -420,12 +419,12 @@ class TradeExecutionApplyServiceTest {
             verify(userStockRepository).delete(stock);
             verify(userStockRepository, never()).save(any());
             verify(tradeCommand).applySellTrade(USERNAME, STOCK_CODE, 0,
-                    0L, 0L, 280_000L, 4_000L);
+                    0L, 0L, 284_000L - 553L, APPLIED_KEY);
         }
 
         @Test
-        @DisplayName("수수료와 세금이 모두 0이면 Redis 비용 차감을 생략한다")
-        void whenNoCost_skipsDebit() {
+        @DisplayName("수수료와 세금이 모두 0이면 체결대금 전액을 더한다")
+        void whenNoCost_creditsFullAmount() {
             givenCost(0L, 0L);
             givenAccount(100_000L);
             givenStock(UserStockEntity.of(USERNAME, STOCK_CODE, 700_000L, 700_100L, 10));
@@ -434,7 +433,8 @@ class TradeExecutionApplyServiceTest {
 
             service.apply(event);
 
-            verifyNoInteractions(accountBalanceCommand);
+            verify(tradeCommand).applySellTrade(USERNAME, STOCK_CODE, 6,
+                    420_000L, 420_060L, 284_000L, APPLIED_KEY);
         }
 
         @Test
@@ -477,7 +477,7 @@ class TradeExecutionApplyServiceTest {
         }
 
         @Test
-        @DisplayName("Redis 반영에 실패하면 예외를 던지고 비용을 차감하지 않는다")
+        @DisplayName("Redis 반영에 실패하면 예외를 던지고 랭크·이벤트를 처리하지 않는다")
         void whenRedisFails_throws() {
             givenCost(42L, 511L);
             givenAccount(100_000L);
@@ -486,22 +486,6 @@ class TradeExecutionApplyServiceTest {
 
             assertThatThrownBy(() -> service.apply(event))
                     .isInstanceOf(IllegalStateException.class);
-
-            verifyNoInteractions(accountBalanceCommand, userRankRepository, accountUpdateEventPublisher);
-        }
-
-        @Test
-        @DisplayName("Redis 비용 차감에 실패하면 예외를 던지고 랭크·이벤트를 처리하지 않는다")
-        void whenDebitFails_throws() {
-            givenCost(42L, 511L);
-            givenAccount(100_000L);
-            givenStock(UserStockEntity.of(USERNAME, STOCK_CODE, 700_000L, 700_100L, 10));
-            givenRedisResult(true);
-            given(accountBalanceCommand.debitAvailableCash(USERNAME, 553L)).willReturn(false);
-
-            assertThatThrownBy(() -> service.apply(event))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("fee/tax debit failed");
 
             verifyNoInteractions(userRankRepository, accountUpdateEventPublisher);
         }

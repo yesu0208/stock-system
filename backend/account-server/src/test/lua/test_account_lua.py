@@ -1,0 +1,126 @@
+"""
+account-server Lua 스크립트 실제 Redis 검증
+
+AccountLuaConfig.java 의 텍스트 블록에서 Lua 를 그대로 꺼내 실제 Redis 로 실행한다
+(Java 단위 테스트는 RedisTemplate 을 mock 하므로 스크립트 자체는 검증하지 못함).
+
+실행:
+  redis-server --port 6390 --daemonize yes
+  pip install redis pytest
+  REDIS_PORT=6390 pytest backend/account-server/src/test/lua -q
+"""
+import json
+import os
+import pathlib
+import re
+
+import pytest
+import redis
+
+CONFIG = (pathlib.Path(__file__).resolve().parents[2]
+          / "main/java/arile/toy/stocksystem/accountserver/lua/config/AccountLuaConfig.java")
+TTL = "604800"
+
+
+def load_scripts():
+    src = CONFIG.read_text(encoding="utf-8")
+    scripts = {}
+    for m in re.finditer(r'public DefaultRedisScript<Long> (\w+)\(\)\s*\{\s*return new DefaultRedisScript<>\(\s*"""(.*?)"""', src, re.S):
+        scripts[m.group(1)] = m.group(2)
+    return scripts
+
+
+SCRIPTS = load_scripts()
+
+
+@pytest.fixture()
+def r():
+    client = redis.Redis(port=int(os.environ.get("REDIS_PORT", "6390")), decode_responses=True)
+    client.flushdb()
+    yield client
+    client.flushdb()
+
+
+def run(r, name, keys, args):
+    return r.eval(SCRIPTS[name], len(keys), *keys, *[str(a) for a in args])
+
+
+def stocks(r):
+    raw = r.hget("account:u1", "stocks")
+    return json.loads(raw) if raw else {}
+
+
+def seed(r, available=1_000_000, reserved=0, stock=None):
+    r.hset("account:u1", mapping={"availableCash": available, "reservedCash": reserved})
+    if stock is not None:
+        r.hset("account:u1", "stocks", json.dumps(stock))
+
+
+def test_all_scripts_found():
+    for name in ("reserveCashScript", "refundCashScript", "reserveStockScript", "refundStockScript",
+                 "buyTradeScript", "sellTradeScript", "settleLeverageBuyScript",
+                 "creditAvailableCashScript", "debitAvailableCashScript"):
+        assert name in SCRIPTS, name
+
+
+def test_buy_keeps_shares_reserved_for_pending_sell(r):
+    # 10주 보유 중 4주를 매도 주문으로 예약(available 6) → 5주 추가 매수 체결
+    seed(r, available=0, reserved=500_000,
+         stock={"005930": {"quantity": 10, "totalAmount": 700_000, "totalCostAmount": 700_105, "availableQuantity": 6}})
+    res = run(r, "buyTradeScript", ["account:u1", "account:applied:trade:005930:1"],
+              [15, 1_050_000, 1_050_158, "005930", 5, 350_053, 0, TTL])
+    assert res == 1
+    s = stocks(r)["005930"]
+    assert s["quantity"] == 15
+    assert s["availableQuantity"] == 11   # 총수량(15)으로 덮어쓰면 매도 대기 4주가 풀린다
+    assert int(r.hget("account:u1", "reservedCash")) == 500_000 - 350_053
+
+
+def test_buy_first_purchase(r):
+    seed(r, available=0, reserved=100_000)
+    assert run(r, "buyTradeScript", ["account:u1", "k1"], [3, 90_000, 90_014, "000660", 3, 90_014, 0, TTL]) == 1
+    assert stocks(r)["000660"]["availableQuantity"] == 3
+
+
+def test_buy_is_applied_once(r):
+    seed(r, available=0, reserved=200_000)
+    args = [2, 100_000, 100_015, "005930", 2, 100_015, 0, TTL]
+    assert run(r, "buyTradeScript", ["account:u1", "kb"], args) == 1
+    assert run(r, "buyTradeScript", ["account:u1", "kb"], args) == 2   # 같은 tradeId 재시도는 무시
+    assert int(r.hget("account:u1", "reservedCash")) == 200_000 - 100_015
+    assert stocks(r)["005930"]["availableQuantity"] == 2
+    assert r.ttl("kb") > 0
+
+
+def test_buy_insufficient_reserve_does_not_mark_applied(r):
+    seed(r, available=0, reserved=10)
+    assert run(r, "buyTradeScript", ["account:u1", "kx"], [1, 100, 100, "005930", 1, 101, 0, TTL]) == 0
+    assert r.exists("kx") == 0   # 실패 시 표시 키를 남기지 않아야 재시도 가능
+
+
+def test_sell_credits_net_once(r):
+    seed(r, available=0, reserved=0,
+         stock={"005930": {"quantity": 10, "totalAmount": 700_000, "totalCostAmount": 700_105, "availableQuantity": 6}})
+    args = [6, 420_000, 420_063, "005930", 279_398, TTL]   # 4주 체결, 대금 280,000 - 비용 602
+    assert run(r, "sellTradeScript", ["account:u1", "ks"], args) == 1
+    assert run(r, "sellTradeScript", ["account:u1", "ks"], args) == 2
+    assert int(r.hget("account:u1", "availableCash")) == 279_398
+    s = stocks(r)["005930"]
+    assert s["quantity"] == 6 and s["availableQuantity"] == 6
+
+
+def test_sell_all_removes_stock(r):
+    seed(r, stock={"005930": {"quantity": 2, "totalAmount": 1, "totalCostAmount": 1, "availableQuantity": 0}})
+    assert run(r, "sellTradeScript", ["account:u1", "ks2"], [0, 0, 0, "005930", 100, TTL]) == 1
+    assert "005930" not in stocks(r)
+
+
+def test_leverage_buy_settle_once(r):
+    seed(r, available=1000, reserved=5000)
+    # 표시 키와 함께 → 한 번만
+    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 1
+    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 2
+    assert int(r.hget("account:u1", "reservedCash")) == 2000
+    assert int(r.hget("account:u1", "availableCash")) == 2000
+    # 표시 키 없이 호출 → 예약 부족이면 0
+    assert run(r, "settleLeverageBuyScript", ["account:u1"], [9_999_999, 0]) == 0
