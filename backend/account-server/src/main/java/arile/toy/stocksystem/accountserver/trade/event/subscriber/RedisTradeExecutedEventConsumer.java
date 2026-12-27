@@ -24,7 +24,8 @@ public class RedisTradeExecutedEventConsumer extends AbstractRedisStreamConsumer
             @Value("${redis.streams.trade-executed.consumer-group}") String group,
             @Value("${redis.streams.trade-executed.workers:1}") int workers
     ) {
-        super(streamRedisTemplate, streamKey, group);
+        // 이벤트 타입·처리 키 접두사·DLQ 를 생성자로 넘김 (공통 기반 클래스 방식)
+        super(streamRedisTemplate, streamKey, group, "TRADE_EXECUTED", "processed:tradeExecuted:", "trade-executed-dlq");
         this.tradeExecutionApplyService = tradeExecutionApplyService;
         this.objectMapper = objectMapper;
         this.workers = workers;
@@ -44,20 +45,8 @@ public class RedisTradeExecutedEventConsumer extends AbstractRedisStreamConsumer
         return workers;
     }
 
-    @Override
-    protected String eventType() {
-        return "TRADE_EXECUTED";
-    }
 
-    @Override
-    protected String processedKeyPrefix() {
-        return "processed:tradeExecuted:";
-    }
 
-    @Override
-    protected String dlqStreamKey() {
-        return "trade-executed-dlq";
-    }
 
     @Override
     protected void handle(MapRecord<String, Object, Object> record) {

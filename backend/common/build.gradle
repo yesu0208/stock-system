@@ -1,3 +1,25 @@
+// 공통 모듈: 서버들이 함께 쓰는 Redis Stream 컨슈머 기반 클래스
+// 의존성은 각 서버가 이미 가지고 있으므로 compileOnly 로만 둠 (버전은 Spring Boot BOM 기준)
+dependencyManagement {
+    imports {
+        mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
+    }
+}
+
 dependencies {
-    // 현재 공유 대상 없음 — 필요 시 추가
+    compileOnly 'org.springframework.data:spring-data-redis'
+    compileOnly 'org.springframework:spring-context'
+    compileOnly 'io.micrometer:micrometer-core'
+    compileOnly 'jakarta.annotation:jakarta.annotation-api'
+    compileOnly 'org.slf4j:slf4j-api'
+
+    testImplementation 'org.springframework.data:spring-data-redis'
+    testImplementation 'org.springframework:spring-context'
+    testImplementation 'io.micrometer:micrometer-core'
+    testImplementation 'jakarta.annotation:jakarta.annotation-api'
+    testImplementation 'org.slf4j:slf4j-api'
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation 'org.mockito:mockito-core'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
