@@ -46,7 +46,8 @@ class AbstractRedisStreamConsumerTest {
     private static final String EVENT_TYPE = "TEST_EVENT";
     private static final RecordId RECORD_ID = RecordId.of("1-0");
     private static final String PROCESSED_KEY = "processed:test:1-0";
-    private static final String RETRY_KEY = "retry:1-0";
+    // 재시도 횟수 키에 스트림 키 포함 (다른 스트림의 같은 레코드 ID와 섞이지 않게)
+    private static final String RETRY_KEY = "retry:test-events:1-0";
 
     /** handle() 결과를 테스트에서 조절하는 하위 클래스 */
     static class TestStreamConsumer extends AbstractRedisStreamConsumer {
@@ -55,22 +56,8 @@ class AbstractRedisStreamConsumerTest {
         RuntimeException failure;
 
         TestStreamConsumer(RedisTemplate<String, Object> template) {
-            super(template, STREAM_KEY, GROUP);
-        }
-
-        @Override
-        protected String eventType() {
-            return EVENT_TYPE;
-        }
-
-        @Override
-        protected String processedKeyPrefix() {
-            return "processed:test:";
-        }
-
-        @Override
-        protected String dlqStreamKey() {
-            return "test-dlq";
+            // 이벤트 타입·처리 키 접두사·DLQ 를 생성자로 넘김
+            super(template, STREAM_KEY, GROUP, EVENT_TYPE, "processed:test:", "test-dlq");
         }
 
         @Override
