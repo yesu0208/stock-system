@@ -21,6 +21,8 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -63,12 +65,18 @@ class LeveragePositionSettleServiceTest {
         InOrder inOrder = inOrder(leverageAccountRedisRepository, accountMarginStatusSyncer);
         inOrder.verify(leverageAccountRedisRepository).savePositions(USERNAME, Map.of(
                 LeverageAccountRedisRepository.positionKey("005930", LeverageRatio.X2),
-                LeveragePositionInfo.of(10, 6, 700_000L, 700_100L, 350_000L, "MARGIN_CALL"),
+                // 장 마감 정산 시 매도 가능 수량을 보유 수량(10)으로 되돌림 (미체결 매도는 모두 취소된 뒤)
+                LeveragePositionInfo.of(10, 10, 700_000L, 700_100L, 350_000L, "MARGIN_CALL"),
                 LeverageAccountRedisRepository.positionKey("000660", LeverageRatio.X1_5),
                 LeveragePositionInfo.of(3, 3, 300_000L, 300_045L,
                         hynixX1_5.getLoanAmount(), "NORMAL")
         ));
         inOrder.verify(accountMarginStatusSyncer).resync(USERNAME);
+
+        // 어긋난 포지션만 DB 도 바로잡아 저장
+        assertThat(samsungX2.getAvailableQuantity()).isEqualTo(10);
+        verify(leveragePositionRepository).save(samsungX2);
+        verify(leveragePositionRepository, never()).save(hynixX1_5);
     }
 
     @Test
