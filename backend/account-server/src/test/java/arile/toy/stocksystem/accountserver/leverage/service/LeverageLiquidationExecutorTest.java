@@ -10,6 +10,7 @@ import arile.toy.stocksystem.accountserver.leverage.repository.LeverageLiquidati
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
 import arile.toy.stocksystem.accountserver.stockprice.dto.StockSummaryTickMessage;
 import arile.toy.stocksystem.accountserver.stockprice.repository.StockSummaryRedisRepository;
+import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
@@ -43,6 +44,8 @@ class LeverageLiquidationExecutorTest {
     private static final String STOCK_CODE = "005930";
     private static final LeverageRatio RATIO = LeverageRatio.X2;
     private static final long LOAN = 350_000L;
+    // 청산 1건당 Redis 가용현금 반영을 한 번만 하도록 넘기는 반영 키 (포지션 ID = 1)
+    private static final String LIQUIDATION_KEY = "account:applied:liquidation:1";
 
     @Mock private LeveragePositionRepository leveragePositionRepository;
     @Mock private LeverageLiquidationRepository leverageLiquidationRepository;
@@ -53,6 +56,8 @@ class LeverageLiquidationExecutorTest {
     @Mock private AccountMarginStatusSyncer accountMarginStatusSyncer;
     @Mock private LiquidationEventPublisher liquidationEventPublisher;
     @Mock private AccountBalanceCommand accountBalanceCommand;
+    // 청산 매도 수수료·세금 — 기본(스텁 없음)은 0 → 다른 시나리오의 금액은 그대로
+    @Mock private TradeCostCalculator tradeCostCalculator;
 
     @InjectMocks
     private LeverageLiquidationExecutor executor;
@@ -96,7 +101,7 @@ class LeverageLiquidationExecutorTest {
         verify(leveragePositionRepository).delete(position);
         verify(redisSyncer).remove(USERNAME, STOCK_CODE, RATIO);
         verify(accountMarginStatusSyncer).resync(USERNAME);
-        verify(accountBalanceCommand).creditAvailableCash(USERNAME, netAfterRepay);
+        verify(accountBalanceCommand).creditAvailableCash(USERNAME, netAfterRepay, LIQUIDATION_KEY);
         verify(liquidationEventPublisher).publish(
                 LiquidationExecutedEvent.of(USERNAME, STOCK_CODE, RATIO, 10, settlementPrice, shortfall));
     }
@@ -109,7 +114,7 @@ class LeverageLiquidationExecutorTest {
         LeveragePositionEntity position = givenPendingPosition();
         givenPrice(40_000);
         UserAccountEntity account = givenAccount(100_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.creditAvailableCash(USERNAME, 50_000L)).willReturn(true);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, 50_000L, LIQUIDATION_KEY)).willReturn(true);
 
         boolean hadShortfall = executor.liquidateOnePosition(1L);
 
@@ -122,12 +127,31 @@ class LeverageLiquidationExecutorTest {
     }
 
     @Test
+    @DisplayName("청산 매도에도 수수료·세금을 떼고 남은 금액만 입금한다")
+    void deductsFeeAndTaxFromProceeds() {
+        LeveragePositionEntity position = givenPendingPosition();
+        givenPrice(40_000);
+        UserAccountEntity account = givenAccount(100_000L, AccountStatus.NORMAL);
+        // 대금 400,000 → 수수료 60, 세금 720
+        given(tradeCostCalculator.calculateFee(400_000L)).willReturn(60L);
+        given(tradeCostCalculator.calculateTax(400_000L)).willReturn(720L);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, 49_220L, LIQUIDATION_KEY)).willReturn(true);
+
+        boolean hadShortfall = executor.liquidateOnePosition(1L);
+
+        assertThat(hadShortfall).isFalse();
+        // 400,000 - 대출 350,000 - 60 - 720 = 49,220
+        assertThat(account.getBalance()).isEqualTo(149_220L);
+        verifyLiquidated(position, 40_000L, 49_220L, 0L);
+    }
+
+    @Test
     @DisplayName("부족분이 생겨도 계좌 전체 잔고가 0 이상이면 NEGATIVE로 전환하지 않는다")
     void withShortfall_balanceStillPositive() {
         LeveragePositionEntity position = givenPendingPosition();
         givenPrice(30_000);
         UserAccountEntity account = givenAccount(100_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L)).willReturn(true);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L, LIQUIDATION_KEY)).willReturn(true);
 
         boolean hadShortfall = executor.liquidateOnePosition(1L);
 
@@ -144,7 +168,7 @@ class LeverageLiquidationExecutorTest {
         LeveragePositionEntity position = givenPendingPosition();
         givenPrice(30_000);
         UserAccountEntity account = givenAccount(30_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L)).willReturn(true);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L, LIQUIDATION_KEY)).willReturn(true);
 
         boolean hadShortfall = executor.liquidateOnePosition(1L);
 
@@ -163,7 +187,7 @@ class LeverageLiquidationExecutorTest {
         givenPendingPosition();
         givenPrice(30_000);
         UserAccountEntity account = givenAccount(-10_000L, status);
-        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L)).willReturn(true);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, -50_000L, LIQUIDATION_KEY)).willReturn(true);
 
         executor.liquidateOnePosition(1L);
 
@@ -238,7 +262,7 @@ class LeverageLiquidationExecutorTest {
         givenPendingPosition();
         givenPrice(40_000);
         givenAccount(100_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.creditAvailableCash(USERNAME, 50_000L)).willReturn(false);
+        given(accountBalanceCommand.creditAvailableCash(USERNAME, 50_000L, LIQUIDATION_KEY)).willReturn(false);
 
         assertThatThrownBy(() -> executor.liquidateOnePosition(1L))
                 .isInstanceOf(IllegalStateException.class)
