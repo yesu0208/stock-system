@@ -32,4 +32,24 @@ public interface AccountBalanceCommand {
 
     /** {@link #debitAvailableCash(String, long)} 의 한 번만 반영 버전 */
     boolean debitAvailableCash(String username, long amount, String appliedKey);
+
+    // ---------------------------------------------------------------- requestId 멱등 버전
+    // requestId 가 null 이면 멱등 처리 없이 바로 실행
+
+    boolean reserveCash(String username, long amount, String requestId);
+    boolean refundReservedCash(String username, long amount, String requestId);
+    boolean reserveStock(String username, String stockCode, int quantity, String requestId);
+    boolean refundReservedStock(String username, String stockCode, int quantity, String requestId);
+
+    /** 같은 requestId 로 이미 처리한 결과 (없으면 null) */
+    Boolean findRequestResult(String requestId);
+
+    /**
+     * 결과를 모르는 현금 예약 무효화: 예약됐으면 되돌리고, 아직 처리 전이면 나중에 도착해도 실패하도록 고정.
+     * @return 처리 완료(되돌림·이미 무효화·예약 없음 모두 true)
+     */
+    boolean voidCashReservation(String username, long amount, String requestId);
+
+    /** 결과를 모르는 수량 예약 무효화 */
+    boolean voidStockReservation(String username, String stockCode, int quantity, String requestId);
 }

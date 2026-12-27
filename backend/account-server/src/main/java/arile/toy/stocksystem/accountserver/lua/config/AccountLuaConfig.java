@@ -7,98 +7,247 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 @Configuration
 public class AccountLuaConfig {
 
+    /**
+     * 현금 예약. KEYS[2](요청 결과 키, AccountRequestKey)를 주면 같은 요청은 처음 결과(1/0)를 그대로 돌려줌
+     * → stock-server 가 타임아웃 뒤 같은 requestId 로 재시도해도 두 번 예약되지 않음
+     * ARGV[1] 금액, ARGV[2] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
+     */
     @Bean
     public DefaultRedisScript<Long> reserveCashScript() {
         return new DefaultRedisScript<>("""
+            if #KEYS >= 2 then
+                local prev = redis.call('GET', KEYS[2])
+                if prev then
+                    return tonumber(prev)
+                end
+            end
+
             local available = tonumber(redis.call('HGET', KEYS[1], 'availableCash') or '0')
             local amount = tonumber(ARGV[1])
 
-            if available < amount then
-                return 0
+            local result = 0
+            if available >= amount then
+                -- 음수는 (0 - x) 로 만듦: x 가 0 일 때 -x 는 Lua 의 -0 이 되어 Redis 가 "-0" 을 정수로 거부함
+                redis.call('HINCRBY', KEYS[1], 'availableCash', 0 - amount)
+                redis.call('HINCRBY', KEYS[1], 'reservedCash', amount)
+                result = 1
             end
 
-            redis.call('HINCRBY', KEYS[1], 'availableCash', -amount)
-            redis.call('HINCRBY', KEYS[1], 'reservedCash', amount)
-            return 1
+            if #KEYS >= 2 then
+                redis.call('SET', KEYS[2], tostring(result), 'EX', tonumber(ARGV[2]))
+            end
+            return result
         """, Long.class);
     }
 
+    /**
+     * 예약 현금 환불. KEYS[2](요청 결과 키)를 주면 같은 환불은 한 번만 반영
+     * ARGV[1] 금액, ARGV[2] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
+     * 반환 0 = 예약금이 환불액보다 적음 (장 마감 정산으로 이미 풀린 경우 등 → 호출 측은 종료 처리)
+     */
     @Bean
     public DefaultRedisScript<Long> refundCashScript() {
         return new DefaultRedisScript<>("""
+            if #KEYS >= 2 then
+                local prev = redis.call('GET', KEYS[2])
+                if prev then
+                    return tonumber(prev)
+                end
+            end
+
             local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
             local refund = tonumber(ARGV[1])
 
-            if reserved < refund then
-                return 0
+            local result = 0
+            if reserved >= refund then
+                redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - refund)
+                redis.call('HINCRBY', KEYS[1], 'availableCash', refund)
+                result = 1
             end
 
-            redis.call('HINCRBY', KEYS[1], 'reservedCash', -refund)
-            redis.call('HINCRBY', KEYS[1], 'availableCash', refund)
-            return 1
+            if #KEYS >= 2 then
+                redis.call('SET', KEYS[2], tostring(result), 'EX', tonumber(ARGV[2]))
+            end
+            return result
         """, Long.class);
     }
 
+    /**
+     * 매도 가능 수량 예약. KEYS[2](요청 결과 키)를 주면 같은 요청은 처음 결과를 그대로 돌려줌
+     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
+     */
     @Bean
     public DefaultRedisScript<Long> reserveStockScript() {
         return new DefaultRedisScript<>(
                 """
+                if #KEYS >= 2 then
+                    local prev = redis.call('GET', KEYS[2])
+                    if prev then
+                        return tonumber(prev)
+                    end
+                end
+
                 local stockCode = ARGV[2]
                 local qtyToReserve = tonumber(ARGV[1])
-        
+                local result = 0
+
                 local stocksJson = redis.call('HGET', KEYS[1], 'stocks')
-                if not stocksJson or stocksJson == '' then
-                    return 0
+                if stocksJson and stocksJson ~= '' then
+                    local stocks = cjson.decode(stocksJson)
+                    local stock = stocks[stockCode]
+
+                    if stock then
+                        local available = tonumber(stock.availableQuantity or stock.quantity or 0)
+                        if available >= qtyToReserve then
+                            stock.availableQuantity = available - qtyToReserve
+                            stocks[stockCode] = stock
+                            redis.call('HSET', KEYS[1], 'stocks', cjson.encode(stocks))
+                            result = 1
+                        end
+                    end
                 end
-        
-                local stocks = cjson.decode(stocksJson)
-                local stock = stocks[stockCode]
-        
-                if not stock then
-                    return 0
+
+                if #KEYS >= 2 then
+                    redis.call('SET', KEYS[2], tostring(result), 'EX', tonumber(ARGV[3]))
                 end
-        
-                local available = tonumber(stock.availableQuantity or stock.quantity or 0)
-        
-                if available < qtyToReserve then
-                    return 0
-                end
-        
-                stock.availableQuantity = available - qtyToReserve
-        
-                stocks[stockCode] = stock
-                redis.call('HSET', KEYS[1], 'stocks', cjson.encode(stocks))
-                return 1
+                return result
                 """,
                 Long.class
         );
     }
 
+    /**
+     * 예약 수량 환불. KEYS[2](요청 결과 키)를 주면 같은 환불은 한 번만 반영,
+     * 매도 가능 수량이 보유 수량을 넘지 않게 보정 (장 마감 정산으로 이미 풀린 뒤 늦게 도착한 환불 대비)
+     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
+     */
     @Bean
     public DefaultRedisScript<Long> refundStockScript() {
         return new DefaultRedisScript<>(
                 """
+                if #KEYS >= 2 then
+                    local prev = redis.call('GET', KEYS[2])
+                    if prev then
+                        return tonumber(prev)
+                    end
+                end
+
                 local stockCode = ARGV[2]
                 local qtyToRefund = tonumber(ARGV[1])
-        
+                local result = 0
+
                 local stocksJson = redis.call('HGET', KEYS[1], 'stocks')
-                if not stocksJson or stocksJson == '' then
-                    return 0
+                if stocksJson and stocksJson ~= '' then
+                    local stocks = cjson.decode(stocksJson)
+                    local stock = stocks[stockCode]
+
+                    if stock then
+                        local available = tonumber(stock.availableQuantity or stock.quantity or 0)
+                        local quantity = tonumber(stock.quantity or 0)
+                        local refunded = available + qtyToRefund
+                        if refunded > quantity then
+                            refunded = quantity
+                        end
+                        stock.availableQuantity = refunded
+                        stocks[stockCode] = stock
+                        redis.call('HSET', KEYS[1], 'stocks', cjson.encode(stocks))
+                        result = 1
+                    end
                 end
-        
-                local stocks = cjson.decode(stocksJson)
-                local stock = stocks[stockCode]
-        
-                if not stock then
-                    return 0
+
+                if #KEYS >= 2 then
+                    redis.call('SET', KEYS[2], tostring(result), 'EX', tonumber(ARGV[3]))
                 end
-        
-                local available = tonumber(stock.availableQuantity or stock.quantity or 0)
-        
-                stock.availableQuantity = available + qtyToRefund
-        
-                stocks[stockCode] = stock
-                redis.call('HSET', KEYS[1], 'stocks', cjson.encode(stocks))
+                return result
+                """,
+                Long.class
+        );
+    }
+
+    /**
+     * 결과를 모르는 현금 예약 무효화
+     * stock-server 가 예약 요청의 응답을 끝내 받지 못했을 때(타임아웃 반복) 보냄.
+     * KEYS[1] = account:{username}, KEYS[2] = 그 예약의 요청 결과 키, KEYS[3] = 무효화 표시 키
+     * ARGV[1] 금액, ARGV[2] TTL(초)
+     * 반환: 1 = 예약돼 있던 것을 되돌림, 2 = 이미 무효화함, 3 = 예약된 적 없음(늦게 도착할 예약은 실패하도록 고정)
+     */
+    @Bean
+    public DefaultRedisScript<Long> voidCashReservationScript() {
+        return new DefaultRedisScript<>("""
+            if redis.call('EXISTS', KEYS[3]) == 1 then
+                return 2
+            end
+
+            local ttl = tonumber(ARGV[2])
+            local prev = redis.call('GET', KEYS[2])
+
+            if not prev then
+                redis.call('SET', KEYS[2], '0', 'EX', ttl)
+                redis.call('SET', KEYS[3], '1', 'EX', ttl)
+                return 3
+            end
+
+            if prev == '1' then
+                local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
+                local amount = tonumber(ARGV[1])
+                -- 장 마감 정산으로 예약금이 이미 0 이 됐다면 남은 만큼만 (현금이 생기지 않도록)
+                if reserved < amount then
+                    amount = reserved
+                end
+                redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - amount)
+                redis.call('HINCRBY', KEYS[1], 'availableCash', amount)
+            end
+
+            -- 무효화한 예약의 결과를 실패(0)로 바꿔 둠: 같은 requestId 로 다시 예약을 요청해도 '예약됨'으로 착각하지 않게
+            redis.call('SET', KEYS[2], '0', 'EX', ttl)
+            redis.call('SET', KEYS[3], '1', 'EX', ttl)
+            return 1
+        """, Long.class);
+    }
+
+    /**
+     * 결과를 모르는 수량 예약 무효화 (voidCashReservationScript 와 같은 규칙)
+     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] TTL(초)
+     */
+    @Bean
+    public DefaultRedisScript<Long> voidStockReservationScript() {
+        return new DefaultRedisScript<>(
+                """
+                if redis.call('EXISTS', KEYS[3]) == 1 then
+                    return 2
+                end
+
+                local ttl = tonumber(ARGV[3])
+                local prev = redis.call('GET', KEYS[2])
+
+                if not prev then
+                    redis.call('SET', KEYS[2], '0', 'EX', ttl)
+                    redis.call('SET', KEYS[3], '1', 'EX', ttl)
+                    return 3
+                end
+
+                if prev == '1' then
+                    local stocksJson = redis.call('HGET', KEYS[1], 'stocks')
+                    if stocksJson and stocksJson ~= '' then
+                        local stocks = cjson.decode(stocksJson)
+                        local stock = stocks[ARGV[2]]
+                        if stock then
+                            local available = tonumber(stock.availableQuantity or stock.quantity or 0)
+                            local quantity = tonumber(stock.quantity or 0)
+                            local refunded = available + tonumber(ARGV[1])
+                            if refunded > quantity then
+                                refunded = quantity
+                            end
+                            stock.availableQuantity = refunded
+                            stocks[ARGV[2]] = stock
+                            redis.call('HSET', KEYS[1], 'stocks', cjson.encode(stocks))
+                        end
+                    end
+                end
+
+                -- 무효화한 예약의 결과를 실패(0)로 바꿔 둠 (같은 requestId 재요청 대비)
+                redis.call('SET', KEYS[2], '0', 'EX', ttl)
+                redis.call('SET', KEYS[3], '1', 'EX', ttl)
                 return 1
                 """,
                 Long.class

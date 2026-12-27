@@ -58,6 +58,7 @@ def seed(r, available=1_000_000, reserved=0, stock=None):
 
 def test_all_scripts_found():
     for name in ("reserveCashScript", "refundCashScript", "reserveStockScript", "refundStockScript",
+                 "voidCashReservationScript", "voidStockReservationScript",
                  "buyTradeScript", "sellTradeScript", "settleLeverageBuyScript",
                  "creditAvailableCashScript", "debitAvailableCashScript"):
         assert name in SCRIPTS, name
@@ -115,24 +116,104 @@ def test_sell_all_removes_stock(r):
     assert "005930" not in stocks(r)
 
 
-def test_leverage_buy_settle_once(r):
+def test_leverage_and_cash_scripts_optional_key(r):
     seed(r, available=1000, reserved=5000)
-    # 표시 키와 함께 → 한 번만
-    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 1
-    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 2
-    assert int(r.hget("account:u1", "reservedCash")) == 2000
-    assert int(r.hget("account:u1", "availableCash")) == 2000
-    # 표시 키 없이 호출 → 예약 부족이면 0
-    assert run(r, "settleLeverageBuyScript", ["account:u1"], [9_999_999, 0]) == 0
-
-
-def test_cash_scripts_optional_key(r):
-    seed(r, available=1000, reserved=5000)
-    # 표시 키 없이 호출 → 매번 반영
+    # 표시 키 없이 호출(이자 등 표시 키를 쓰지 않는 호출) → 매번 반영
     assert run(r, "debitAvailableCashScript", ["account:u1"], [100]) == 1
     assert run(r, "debitAvailableCashScript", ["account:u1"], [100]) == 1
     assert int(r.hget("account:u1", "availableCash")) == 800
     # 표시 키와 함께 → 한 번만
     assert run(r, "creditAvailableCashScript", ["account:u1", "kc"], [50, TTL]) == 1
     assert run(r, "creditAvailableCashScript", ["account:u1", "kc"], [50, TTL]) == 2
-    assert int(r.hget("account:u1", "availableCash")) == 850
+    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 1
+    assert run(r, "settleLeverageBuyScript", ["account:u1", "kl"], [3000, 1000, TTL]) == 2
+    assert int(r.hget("account:u1", "reservedCash")) == 2000
+    assert int(r.hget("account:u1", "availableCash")) == 1850
+    assert run(r, "settleLeverageBuyScript", ["account:u1"], [9_999_999, 0]) == 0
+
+
+# ---------------------------------------------------------------- 예약·환불 멱등, 무효화
+
+def test_reserve_cash_same_request_returns_first_result(r):
+    seed(r, available=1000, reserved=0)
+    assert run(r, "reserveCashScript", ["account:u1", "rq1"], [600, TTL]) == 1
+    assert run(r, "reserveCashScript", ["account:u1", "rq1"], [600, TTL]) == 1   # 재시도: 다시 예약하지 않음
+    assert int(r.hget("account:u1", "availableCash")) == 400
+    assert int(r.hget("account:u1", "reservedCash")) == 600
+    assert run(r, "reserveCashScript", ["account:u1", "rq2"], [600, TTL]) == 0   # 잔액 부족
+    assert run(r, "reserveCashScript", ["account:u1", "rq2"], [100, TTL]) == 0   # 같은 요청은 처음 결과(실패) 유지
+    assert run(r, "reserveCashScript", ["account:u1"], [100]) == 1               # 키 없이 호출하면 기존 동작
+
+
+def test_refund_cash_once(r):
+    seed(r, available=0, reserved=500)
+    assert run(r, "refundCashScript", ["account:u1", "rf1"], [300, TTL]) == 1
+    assert run(r, "refundCashScript", ["account:u1", "rf1"], [300, TTL]) == 1
+    assert int(r.hget("account:u1", "availableCash")) == 300
+    assert int(r.hget("account:u1", "reservedCash")) == 200
+
+
+def test_stock_reserve_refund_idempotent_and_capped(r):
+    seed(r, stock={"005930": {"quantity": 10, "totalAmount": 1, "totalCostAmount": 1, "availableQuantity": 10}})
+    assert run(r, "reserveStockScript", ["account:u1", "rs1"], [4, "005930", TTL]) == 1
+    assert run(r, "reserveStockScript", ["account:u1", "rs1"], [4, "005930", TTL]) == 1
+    assert stocks(r)["005930"]["availableQuantity"] == 6
+    assert run(r, "refundStockScript", ["account:u1", "rr1"], [4, "005930", TTL]) == 1
+    assert run(r, "refundStockScript", ["account:u1", "rr1"], [4, "005930", TTL]) == 1
+    assert stocks(r)["005930"]["availableQuantity"] == 10
+    # 정산 뒤 늦게 도착한 환불: 보유 수량을 넘지 않음
+    assert run(r, "refundStockScript", ["account:u1", "rr2"], [4, "005930", TTL]) == 1
+    assert stocks(r)["005930"]["availableQuantity"] == 10
+    assert run(r, "reserveStockScript", ["account:u1", "rs9"], [1, "000660", TTL]) == 0   # 없는 종목
+
+
+def test_void_cash_reservation(r):
+    seed(r, available=1000, reserved=0)
+    # 예약은 됐지만 응답을 못 받은 경우 → 무효화하면 되돌림, 두 번째 무효화는 무시
+    assert run(r, "reserveCashScript", ["account:u1", "rv1"], [700, TTL]) == 1
+    assert run(r, "voidCashReservationScript", ["account:u1", "rv1", "rv1:void"], [700, TTL]) == 1
+    assert run(r, "voidCashReservationScript", ["account:u1", "rv1", "rv1:void"], [700, TTL]) == 2
+    assert int(r.hget("account:u1", "availableCash")) == 1000
+    assert int(r.hget("account:u1", "reservedCash")) == 0
+    # 예약 요청이 아직 도착하지 않은 경우 → 늦게 도착해도 실패하도록 고정
+    assert run(r, "voidCashReservationScript", ["account:u1", "rv2", "rv2:void"], [500, TTL]) == 3
+    assert run(r, "reserveCashScript", ["account:u1", "rv2"], [500, TTL]) == 0
+    assert int(r.hget("account:u1", "availableCash")) == 1000
+
+
+def test_void_cash_after_settlement_creates_no_money(r):
+    seed(r, available=1000, reserved=0)
+    assert run(r, "reserveCashScript", ["account:u1", "rv3"], [700, TTL]) == 1
+    # 장 마감 정산: available = DB 잔고, reserved = 0
+    r.hset("account:u1", mapping={"availableCash": 1000, "reservedCash": 0})
+    assert run(r, "voidCashReservationScript", ["account:u1", "rv3", "rv3:void"], [700, TTL]) == 1
+    assert int(r.hget("account:u1", "availableCash")) == 1000
+
+
+def test_void_stock_reservation(r):
+    seed(r, stock={"005930": {"quantity": 5, "totalAmount": 1, "totalCostAmount": 1, "availableQuantity": 5}})
+    assert run(r, "reserveStockScript", ["account:u1", "vs1"], [3, "005930", TTL]) == 1
+    assert run(r, "voidStockReservationScript", ["account:u1", "vs1", "vs1:void"], [3, "005930", TTL]) == 1
+    assert run(r, "voidStockReservationScript", ["account:u1", "vs1", "vs1:void"], [3, "005930", TTL]) == 2
+    assert stocks(r)["005930"]["availableQuantity"] == 5
+    assert run(r, "voidStockReservationScript", ["account:u1", "vs2", "vs2:void"], [3, "005930", TTL]) == 3
+    assert run(r, "reserveStockScript", ["account:u1", "vs2"], [3, "005930", TTL]) == 0
+
+
+def test_zero_amounts_do_not_fail(r):
+    # 부호를 붙인 0(-0)을 넘기면 Redis 가 "value is not an integer" 로 거부한다 (레버리지 매수 정산의 예약 해제액 0 등)
+    seed(r, available=1000, reserved=0)
+    assert run(r, "settleLeverageBuyScript", ["account:u1", "kz"], [0, -345, TTL]) == 1
+    assert run(r, "debitAvailableCashScript", ["account:u1"], [0]) == 1
+    assert run(r, "reserveCashScript", ["account:u1"], [0]) == 1
+    assert int(r.hget("account:u1", "availableCash")) == 655
+
+
+def test_void_blocks_reuse_of_same_request(r):
+    # 등록 실패 보상: 예약 → 무효화(환불) 뒤 같은 requestId 로 다시 예약하면 '예약됨'이 아니라 실패여야 함
+    seed(r, available=1000, reserved=0)
+    assert run(r, "reserveCashScript", ["account:u1", "ru1"], [400, TTL]) == 1
+    assert run(r, "voidCashReservationScript", ["account:u1", "ru1", "ru1:void"], [400, TTL]) == 1
+    assert run(r, "reserveCashScript", ["account:u1", "ru1"], [400, TTL]) == 0
+    assert int(r.hget("account:u1", "availableCash")) == 1000
+    assert int(r.hget("account:u1", "reservedCash")) == 0
