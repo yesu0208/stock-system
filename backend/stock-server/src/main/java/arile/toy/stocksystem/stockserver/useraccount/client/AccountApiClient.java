@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Instant;
 
 @Component
 @RequiredArgsConstructor
@@ -48,11 +49,12 @@ public class AccountApiClient {
     }
 
     public boolean reserveCash(String username, long amount, String requestId) {
+        Instant attemptedAt = Instant.now();   // 무효화 시 정산 전후 판단용
         CallResult result = call("/internal/accounts/{username}/reserve-cash",
                 body("amount", amount, "requestId", requestId), username);
         if (result == CallResult.UNKNOWN) {
             log.error("Reserve cash result unknown. Recording void. username={}, requestId={}", username, requestId);
-            accountCommandRecorder.recordVoidCash(requestId, username, amount);
+            accountCommandRecorder.recordVoidCash(requestId, username, amount, attemptedAt);
         }
         return result == CallResult.SUCCESS;
     }
@@ -62,11 +64,12 @@ public class AccountApiClient {
     }
 
     public boolean reserveStock(String username, String stockCode, int quantity, String requestId) {
+        Instant attemptedAt = Instant.now();
         CallResult result = call("/internal/accounts/{username}/reserve-stock",
                 body("stockCode", stockCode, "quantity", quantity, "requestId", requestId), username);
         if (result == CallResult.UNKNOWN) {
             log.error("Reserve stock result unknown. Recording void. username={}, requestId={}", username, requestId);
-            accountCommandRecorder.recordVoidStock(requestId, username, stockCode, LeverageRatio.SPOT, quantity);
+            accountCommandRecorder.recordVoidStock(requestId, username, stockCode, LeverageRatio.SPOT, quantity, attemptedAt);
         }
         return result == CallResult.SUCCESS;
     }
@@ -77,12 +80,14 @@ public class AccountApiClient {
 
     public boolean reserveLeverageStock(String username, String stockCode, String leverageRatio, int quantity,
                                         String requestId) {
+        Instant attemptedAt = Instant.now();
         CallResult result = call("/internal/accounts/{username}/reserve-leverage-stock",
                 body("stockCode", stockCode, "leverageRatio", leverageRatio, "quantity", quantity, "requestId", requestId),
                 username);
         if (result == CallResult.UNKNOWN) {
             log.error("Reserve leverage stock result unknown. Recording void. username={}, requestId={}", username, requestId);
-            accountCommandRecorder.recordVoidStock(requestId, username, stockCode, LeverageRatio.valueOf(leverageRatio), quantity);
+            accountCommandRecorder.recordVoidStock(requestId, username, stockCode, LeverageRatio.valueOf(leverageRatio),
+                    quantity, attemptedAt);
         }
         return result == CallResult.SUCCESS;
     }
@@ -101,24 +106,28 @@ public class AccountApiClient {
     public CallResult send(AccountCommandOutboxEntity command) {
         String username = command.getUsername();
         return switch (command.getCommandType()) {
+            // reservedAt(예약 시각, epoch ms)을 함께 보냄 → 마지막 정산 이전 예약이면 account 가 잔고를 건드리지 않음
             case REFUND_CASH -> call("/internal/accounts/{username}/refund-cash",
-                    body("amount", command.getAmount(), "requestId", command.getRequestId()), username);
+                    body("amount", command.getAmount(), "requestId", command.getRequestId(),
+                            "reservedAt", epochMillis(command)), username);
             case REFUND_STOCK -> call("/internal/accounts/{username}/refund-stock",
                     body("stockCode", command.getStockCode(), "quantity", command.getQuantity(),
-                            "requestId", command.getRequestId()), username);
+                            "requestId", command.getRequestId(), "reservedAt", epochMillis(command)), username);
             case REFUND_LEVERAGE_STOCK -> call("/internal/accounts/{username}/refund-leverage-stock",
                     body("stockCode", command.getStockCode(), "leverageRatio", command.getLeverageRatio(),
-                            "quantity", command.getQuantity(), "requestId", command.getRequestId()), username);
+                            "quantity", command.getQuantity(), "requestId", command.getRequestId(),
+                            "reservedAt", epochMillis(command)), username);
             case VOID_CASH -> call("/internal/accounts/{username}/void-reservation",
                     body("requestId", reserveRequestIdOf(command), "type", "CASH",
-                            "amount", command.getAmount()), username);
+                            "amount", command.getAmount(), "reservedAt", epochMillis(command)), username);
             case VOID_STOCK -> call("/internal/accounts/{username}/void-reservation",
                     body("requestId", reserveRequestIdOf(command), "type", "STOCK",
-                            "stockCode", command.getStockCode(), "quantity", command.getQuantity()), username);
+                            "stockCode", command.getStockCode(), "quantity", command.getQuantity(),
+                            "reservedAt", epochMillis(command)), username);
             case VOID_LEVERAGE_STOCK -> call("/internal/accounts/{username}/void-reservation",
                     body("requestId", reserveRequestIdOf(command), "type", "LEVERAGE_STOCK",
                             "stockCode", command.getStockCode(), "quantity", command.getQuantity(),
-                            "leverageRatio", command.getLeverageRatio()), username);
+                            "leverageRatio", command.getLeverageRatio(), "reservedAt", epochMillis(command)), username);
         };
     }
 
@@ -196,6 +205,10 @@ public class AccountApiClient {
             map.put((String) keyValues[i], keyValues[i + 1]);
         }
         return map;
+    }
+
+    private static Long epochMillis(AccountCommandOutboxEntity command) {
+        return command.getReservedAt() == null ? null : command.getReservedAt().toEpochMilli();
     }
 
     private static String reserveRequestIdOf(AccountCommandOutboxEntity command) {
