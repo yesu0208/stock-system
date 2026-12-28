@@ -5,6 +5,7 @@ import arile.toy.stocksystem.stockserver.order.event.StockServerOrderRequestEven
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
 import arile.toy.stocksystem.stockserver.otoco.dto.*;
 import arile.toy.stocksystem.stockserver.otoco.entity.OtocoEntity;
+import arile.toy.stocksystem.stockserver.otoco.exception.OtocoExitRetryException;
 import arile.toy.stocksystem.stockserver.otoco.event.publisher.OtocoResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
@@ -12,6 +13,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -23,6 +29,23 @@ public class OtocoExitTransactionalService {
     private final StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
     private final OtocoResponseEventPublisher otocoResponseEventPublisher;
 
+    /**
+     * 청산 예약 실패 재시도
+     * 진입 체결은 outbox(200ms) → 스트림 → account-server 로 비동기 반영되므로, 그 사이에 TP/SL 에 닿으면 주식 예약이 실패한다.
+     * 바로 CANCELED 로 두면 사용자는 보호 주문이 사라진 줄 모르고 포지션을 들고 있게 된다.
+     * 그래서 RETRY_WINDOW 동안은 WAITING_EXIT 로 두고 다음 틱에 다시 시도한다(최소 RETRY_INTERVAL 간격).
+     */
+    static final Duration RETRY_WINDOW = Duration.ofSeconds(30);
+    static final Duration RETRY_INTERVAL = Duration.ofSeconds(1);
+
+    private record ExitRetryState(Instant firstFailure, Instant lastAttempt) {
+    }
+
+    private final ConcurrentHashMap<Long, ExitRetryState> exitRetries = new ConcurrentHashMap<>();
+
+    /** 테스트에서 시간을 바꿀 수 있게 (final 이 아니라 생성자 주입 대상 아님) */
+    Clock clock = Clock.systemUTC();
+
     @Transactional
     public void triggerExit(OtocoDto dto, OtocoLeg leg) {
 
@@ -30,7 +53,15 @@ public class OtocoExitTransactionalService {
                 .orElseThrow(() -> new IllegalArgumentException("otoco not found"));
 
         if (entity.getOtocoStatus() != OtocoStatus.WAITING_EXIT) {
+            exitRetries.remove(dto.otocoId());
             return;
+        }
+
+        // 직전 시도 뒤 1초가 안 지났으면 HTTP 예약을 다시 보내지 않고 다음 틱으로 미룸
+        ExitRetryState retryState = exitRetries.get(dto.otocoId());
+        Instant now = Instant.now(clock);
+        if (retryState != null && Duration.between(retryState.lastAttempt(), now).compareTo(RETRY_INTERVAL) < 0) {
+            throw new OtocoExitRetryException(dto.otocoId());
         }
 
         Integer exitPrice = leg == OtocoLeg.TAKE_PROFIT ? entity.getTpTriggerPrice() : entity.getSlTriggerPrice();
@@ -44,11 +75,21 @@ public class OtocoExitTransactionalService {
         OrderEntity savedOrder = orderService.registerOrder(event, false);
 
         if (savedOrder == null) {
-            // 보유 수량 부족 등으로 예약 실패 (대기 중 사용자가 직접 매도한 경우 등)
+            // 재시도 시간 안이면 WAITING_EXIT 유지(롤백)하고 다음 틱에 다시 시도
+            Instant firstFailure = retryState == null ? now : retryState.firstFailure();
+            if (Duration.between(firstFailure, now).compareTo(RETRY_WINDOW) < 0) {
+                exitRetries.put(dto.otocoId(), new ExitRetryState(firstFailure, now));
+                log.warn("Otoco exit reservation not ready. Will retry. otocoId={}, leg={}", dto.otocoId(), leg);
+                throw new OtocoExitRetryException(dto.otocoId());
+            }
+
+            // 재시도 시간이 지나도 예약 실패: 보유 수량 부족 등 (대기 중 사용자가 직접 매도한 경우 등)
+            exitRetries.remove(dto.otocoId());
             failExit(entity, leg);
             return;
         }
 
+        exitRetries.remove(dto.otocoId());
         entity.markCompleted(leg);
         otocoRepository.save(entity);
 

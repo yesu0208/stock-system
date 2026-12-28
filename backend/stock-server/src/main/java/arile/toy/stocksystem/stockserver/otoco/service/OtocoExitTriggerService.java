@@ -3,6 +3,7 @@ package arile.toy.stocksystem.stockserver.otoco.service;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.lock.OtocoLockRegistry;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoDto;
+import arile.toy.stocksystem.stockserver.otoco.exception.OtocoExitRetryException;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoLeg;
 import arile.toy.stocksystem.stockserver.otoco.registry.OtocoExitBookRegistry;
 import lombok.RequiredArgsConstructor;
@@ -54,6 +55,9 @@ public class OtocoExitTriggerService {
 
             try {
                 otocoExitTransactionalService.triggerExit(dto, leg);
+            } catch (OtocoExitRetryException e) {
+                // 청산 예약이 아직 안 됨: 북에 다시 등록해 다음 틱에 재시도 (오류 로그 없이)
+                otocoExitBookRegistry.register(dto);
             } catch (Exception e) {
                 // 트랜잭션 롤백으로 WAITING_EXIT 유지: 북에 다시 등록해 다음 틱에 재시도
                 // (같은 틱의 나머지 OTOCO 처리는 계속 진행)
