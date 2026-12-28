@@ -15,6 +15,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -42,6 +44,7 @@ public class LeverageLiquidationExecutor {
     private final LiquidationEventPublisher liquidationEventPublisher;
     private final AccountBalanceCommand accountBalanceCommand;
     private final TradeCostCalculator tradeCostCalculator;   // 청산 매도 수수료·세금
+    private final CashLedgerRecorder cashLedgerRecorder;     // 현금 원장
 
     /**
      * 포지션 하나를 청산한다. 계좌 락과 포지션 락을 함께 잡기 위해 트랜잭션을 개별 분리했다
@@ -81,6 +84,14 @@ public class LeverageLiquidationExecutor {
 
         UserAccountEntity account = userAccountRepository.findByUsernameForUpdate(position.getUsername())
                 .orElseThrow(() -> new IllegalArgumentException("Account not found. username=" + position.getUsername()));
+
+        // 원장: (청산 대금 − 대출 상환)(±)·수수료(−)·세금(−)
+        cashLedgerRecorder.entries(position.getUsername(), account.getBalance(),
+                        "liquidation:" + position.getLeveragePositionId())
+                .add(LedgerRefType.LIQUIDATION, proceeds - loanAmount)
+                .add(LedgerRefType.FEE, -fee)
+                .add(LedgerRefType.TAX, -tax)
+                .save();
 
         account.setBalance(account.getBalance() + netAfterRepay);
 
