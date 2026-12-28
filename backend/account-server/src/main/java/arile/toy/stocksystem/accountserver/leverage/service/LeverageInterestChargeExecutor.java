@@ -8,6 +8,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -29,6 +31,7 @@ public class LeverageInterestChargeExecutor {
     private final UserAccountRepository userAccountRepository;
     private final UserAccountRedisRepository userAccountRedisRepository;
     private final AccountBalanceCommand accountBalanceCommand;
+    private final CashLedgerRecorder cashLedgerRecorder;
 
     @Transactional
     public void chargeInterestForOnePosition(String username, String stockCode, Long positionId,
@@ -39,6 +42,11 @@ public class LeverageInterestChargeExecutor {
 
         UserAccountEntity account = userAccountRepository.findByUsernameForUpdate(username)
                 .orElseThrow(() -> new IllegalStateException("Account not found. username=" + username));
+
+        // 원장: 이자(−)
+        cashLedgerRecorder.entries(username, account.getBalance(), "interest:" + positionId + ":" + chargedThrough)
+                .add(LedgerRefType.INTEREST, -interestAmount)
+                .save();
 
         account.setBalance(account.getBalance() - interestAmount);
 

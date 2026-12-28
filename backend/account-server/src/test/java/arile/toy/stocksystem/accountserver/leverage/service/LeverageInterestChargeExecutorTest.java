@@ -8,6 +8,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +38,9 @@ class LeverageInterestChargeExecutorTest {
     private static final LocalDate TODAY = LocalDate.now();
     private static final LocalDate LAST_CHARGED = TODAY.minusDays(3);
 
+    // 현금 원장: 실제 기록기 + 저장소 mock (저장된 줄을 확인)
+    @Mock private CashLedgerRepository cashLedgerRepository;
+
     @Mock private LeveragePositionRepository leveragePositionRepository;
     @Mock private UserAccountRepository userAccountRepository;
     @Mock private UserAccountRedisRepository userAccountRedisRepository;
@@ -43,6 +48,12 @@ class LeverageInterestChargeExecutorTest {
 
     @InjectMocks
     private LeverageInterestChargeExecutor executor;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpLedger() {
+        org.springframework.test.util.ReflectionTestUtils.setField(executor, "cashLedgerRecorder",
+                new CashLedgerRecorder(cashLedgerRepository));
+    }
 
     // 같은 포지션·같은 청구 기준일 이자는 Redis 에 한 번만 차감하도록 넘기는 반영 키
     private static final String INTEREST_KEY = "account:applied:interest:1:" + TODAY;
