@@ -6,6 +6,7 @@ import arile.toy.stocksystem.accountserver.rank.dto.RankLevel;
 import arile.toy.stocksystem.accountserver.rank.entity.UserRankEntity;
 import arile.toy.stocksystem.accountserver.rank.publisher.RankUpdatedPublisher;
 import arile.toy.stocksystem.accountserver.rank.repository.UserRankRepository;
+import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import arile.toy.stocksystem.accountserver.trade.TradeCommand;
 import arile.toy.stocksystem.accountserver.trade.dto.TradeType;
 import arile.toy.stocksystem.accountserver.trade.entity.AppliedTradeEntity;
@@ -13,7 +14,6 @@ import arile.toy.stocksystem.accountserver.trade.event.TradeExecutedEvent;
 import arile.toy.stocksystem.accountserver.trade.repository.AppliedTradeRepository;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
-import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.userstock.entity.UserStockEntity;
 import arile.toy.stocksystem.accountserver.userstock.repository.UserStockRepository;
@@ -34,7 +34,6 @@ public class TradeExecutionApplyService {
     private final UserRankRepository userRankRepository;
     private final LeveragePositionApplyService leveragePositionApplyService;
     private final TradeCostCalculator tradeCostCalculator;
-    private final AccountBalanceCommand accountBalanceCommand;
     private final RankUpdatedPublisher rankUpdatedPublisher;
     private final AppliedTradeRepository appliedTradeRepository;
 
@@ -128,9 +127,11 @@ public class TradeExecutionApplyService {
         int totalQuantity = prevQuantity + executable;
 
         // 해제할 예약금에 feeReserved를 더하고, 환급할 차액에도 feeRefund를 더함
+        // 이번 체결 수량(executable)을 넘겨 매도 대기 수량을 보존, 반영 표시 키로 재시도 이중 반영 방지
         boolean redisOk = tradeCommand.applyBuyTrade(
                 event.username(), event.stockCode(), totalQuantity, totalAmount, userStock.getCostAmount(),
-                orderAmount + feeReserved, differenceAmount + feeRefund
+                executable, orderAmount + feeReserved, differenceAmount + feeRefund,
+                AppliedTradeKey.ofTrade(event.stockCode(), event.tradeId())
         );
 
         if (!redisOk) {
@@ -146,8 +147,6 @@ public class TradeExecutionApplyService {
 
         int executable = event.tradeQuantity();
         long tradeAmount = (long) event.tradePrice() * executable;
-        long orderAmount = (long) event.orderPrice() * executable;
-        long differenceAmount = (long) (event.tradePrice() - event.orderPrice()) * executable;
 
         // 매도는 현금 예약이 없으므로 체결 대금에서 바로 차감
         long fee = tradeCostCalculator.calculateFee(tradeAmount);
@@ -191,9 +190,12 @@ public class TradeExecutionApplyService {
             userStockRepository.save(userStock);
         }
 
+        // 체결대금 반영과 수수료·세금 차감을 Lua 한 번으로 (두 번 쓰면 두 번째가 실패한 뒤 재시도할 때 대금이 두 번 들어간다)
+        // 가용현금 증가액 = 체결대금 - 수수료 - 세금 (DB balance 반영액과 같음)
         boolean redisOk = tradeCommand.applySellTrade(
                 event.username(), event.stockCode(), totalQuantity, remainingAmount, remainingCostAmount,
-                orderAmount, differenceAmount
+                tradeAmount - totalCost,
+                AppliedTradeKey.ofTrade(event.stockCode(), event.tradeId())
         );
 
         if (!redisOk) {
@@ -202,18 +204,6 @@ public class TradeExecutionApplyService {
             throw new IllegalStateException(
                     "Redis sell trade apply failed. username=%s, stockCode=%s"
                             .formatted(event.username(), event.stockCode()));
-        }
-
-        // 기존 정산과는 별개로, 수수료+세금만큼 availableCash를 추가 차감
-        if (totalCost > 0) {
-            boolean costDebited = accountBalanceCommand.debitAvailableCash(event.username(), totalCost);
-            if (!costDebited) {
-                log.error("Redis availableCash debit failed for trade fee/tax. username={}, stockCode={}, totalCost={}",
-                        event.username(), event.stockCode(), totalCost);
-                throw new IllegalStateException(
-                        "Redis trade fee/tax debit failed. username=%s, stockCode=%s"
-                                .formatted(event.username(), event.stockCode()));
-            }
         }
     }
 

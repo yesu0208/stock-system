@@ -9,6 +9,7 @@ import arile.toy.stocksystem.stockserver.autoorder.repository.StockServerAutoOrd
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import arile.toy.stocksystem.stockserver.order.service.ReserveAmountCalculator;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,7 @@ public class AutoOrderService {
     private final StockServerAutoOrderResponseRepository stockServerAutoOrderResponseRepository;
     private final AccountApiClient accountApiClient;
     private final ReserveAmountCalculator reserveAmountCalculator;
+    private final AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화
 
     public void registerAutoOrder(StockServerAutoOrderRequestEvent request) {
 
@@ -35,18 +37,20 @@ public class AutoOrderService {
         LeverageRatio leverageRatio = request.leverageRatio() == null ? LeverageRatio.SPOT : request.leverageRatio();
         long reserveAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
+        // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
+        String reserveRequestId = AccountApiClient.newRequestId("auto-reserve");
+
         if (request.autoOrderType() == AutoOrderType.BUY) {
             boolean reserved = accountApiClient
-                    .reserveCash(request.username(), reserveAmount);
+                    .reserveCash(request.username(), reserveAmount, reserveRequestId);
 
             if (!reserved) {
                 autoOrderResponseEventPublisher.publishError(request, AutoOrderResultCode.INSUFFICIENT_BALANCE);
                 return;
             }
         } else {
-            boolean reserved = leverageRatio.isSpot()
-                    ? accountApiClient.reserveStock(request.username(), request.stockCode(), request.orderQuantity())
-                    : accountApiClient.reserveLeverageStock(request.username(), request.stockCode(), leverageRatio.name(), request.orderQuantity());
+            boolean reserved = accountApiClient.reserveStock(
+                    request.username(), request.stockCode(), leverageRatio, request.orderQuantity(), reserveRequestId);
 
             if (!reserved) {
                 autoOrderResponseEventPublisher.publishError(request, AutoOrderResultCode.INSUFFICIENT_STOCK);
@@ -85,16 +89,12 @@ public class AutoOrderService {
                 }
             }
 
+            // 예약 무효화를 outbox 에 기록 (별도 트랜잭션으로 바로 커밋, 전송은 outbox 전송기가 재시도)
             if (request.autoOrderType() == AutoOrderType.BUY) {
-                accountApiClient.refundReservedCash(request.username(), reserveAmount);
+                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
             } else {
-                if (leverageRatio.isSpot()) {
-                    accountApiClient.refundReservedStock(
-                            request.username(), request.stockCode(), request.orderQuantity());
-                } else {
-                    accountApiClient.refundReservedLeverageStock(
-                            request.username(), request.stockCode(), leverageRatio.name(), request.orderQuantity());
-                }
+                accountCommandRecorder.recordVoidStock(reserveRequestId, request.username(), request.stockCode(),
+                        leverageRatio, request.orderQuantity());
             }
             autoOrderResponseEventPublisher.publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
             throw e;

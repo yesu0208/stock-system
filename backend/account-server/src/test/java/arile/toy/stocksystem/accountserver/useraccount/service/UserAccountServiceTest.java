@@ -3,6 +3,7 @@ package arile.toy.stocksystem.accountserver.useraccount.service;
 import arile.toy.stocksystem.accountserver.rank.entity.UserRankEntity;
 import arile.toy.stocksystem.accountserver.rank.repository.UserRankRepository;
 import arile.toy.stocksystem.accountserver.useraccount.dto.UserAccountMessage;
+import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
@@ -102,18 +103,38 @@ class UserAccountServiceTest {
     @DisplayName("settleAccounts")
     class SettleAccounts {
 
+        // 정산 기준은 DB 잔고 (Redis 가용+예약 합계를 기준으로 덮어쓰면 DB 와 어긋난 값이 굳는다)
+
+        private void givenDbAccount(long balance, AccountStatus status) {
+            UserAccountEntity account = UserAccountEntity.of(USERNAME, balance);
+            if (status != AccountStatus.NORMAL) {
+                account.changeAccountStatus(status, java.time.LocalDate.now());
+            }
+            given(userAccountRepository.findByUsername(USERNAME)).willReturn(Optional.of(account));
+        }
+
         private void givenDbBalance(long balance) {
-            given(userAccountRepository.findByUsername(USERNAME))
-                    .willReturn(Optional.of(UserAccountEntity.of(USERNAME, balance)));
+            givenDbAccount(balance, AccountStatus.NORMAL);
+        }
+
+        private void givenRedis(Long availableCash, Long reservedCash, String status) {
+            given(userAccountRedisRepository.findByUsername(USERNAME))
+                    .willReturn(new UserAccountMessage(USERNAME, availableCash, reservedCash, java.util.Map.of(), status));
         }
 
         private void givenRedisCash(Long availableCash, Long reservedCash) {
-            given(userAccountRedisRepository.getAvailableCash(USERNAME)).willReturn(availableCash);
-            given(userAccountRedisRepository.getReservedCash(USERNAME)).willReturn(reservedCash);
+            givenRedis(availableCash, reservedCash, "NORMAL");
+        }
+
+        private void verifySyncedTo(long balance, String status) {
+            verify(userAccountRedisRepository).updateAccountAfterClose(USERNAME, balance);
+            verify(userAccountRedisRepository).saveAccountStatus(USERNAME, status);
+            verify(accountUpdateEventPublisher).publish(USERNAME);
         }
 
         private void verifyNotSynced() {
             verify(userAccountRedisRepository, never()).updateAccountAfterClose(anyString(), anyLong());
+            verify(userAccountRedisRepository, never()).saveAccountStatus(anyString(), anyString());
             verify(accountUpdateEventPublisher, never()).publish(anyString());
         }
 
@@ -128,7 +149,7 @@ class UserAccountServiceTest {
         }
 
         @Test
-        @DisplayName("DB 잔고와 Redis 합계가 같고 예약금이 0이면 동기화하지 않는다")
+        @DisplayName("Redis 가용현금이 DB 잔고와 같고 예약금이 0이며 상태도 같으면 동기화하지 않는다")
         void whenInSync_doesNothing() {
             givenDbBalance(10_000L);
             givenRedisCash(10_000L, 0L);
@@ -139,39 +160,36 @@ class UserAccountServiceTest {
         }
 
         @Test
-        @DisplayName("DB 잔고와 Redis 합계가 다르면 Redis를 합계 기준으로 갱신하고 이벤트를 발행한다")
-        void whenBalanceMismatch_syncs() {
+        @DisplayName("Redis 합계가 DB 잔고와 다르면 DB 잔고로 Redis 를 맞추고 이벤트를 발행한다")
+        void whenBalanceMismatch_syncsToDb() {
             givenDbBalance(10_000L);
             givenRedisCash(7_000L, 0L);
 
             userAccountService.settleAccounts(Set.of(USERNAME));
 
-            verify(userAccountRedisRepository).updateAccountAfterClose(USERNAME, 7_000L);
-            verify(accountUpdateEventPublisher).publish(USERNAME);
+            verifySyncedTo(10_000L, "NORMAL");
         }
 
         @Test
-        @DisplayName("합계가 같아도 예약금이 남아 있으면 예약금을 가용현금으로 풀어 동기화한다")
+        @DisplayName("합계가 같아도 예약금이 남아 있으면 예약금을 풀어 가용현금 = DB 잔고로 맞춘다")
         void whenReservedCashRemains_syncs() {
             givenDbBalance(10_000L);
             givenRedisCash(8_000L, 2_000L);
 
             userAccountService.settleAccounts(Set.of(USERNAME));
 
-            verify(userAccountRedisRepository).updateAccountAfterClose(USERNAME, 10_000L);
-            verify(accountUpdateEventPublisher).publish(USERNAME);
+            verifySyncedTo(10_000L, "NORMAL");
         }
 
         @Test
-        @DisplayName("Redis availableCash가 null이면 0으로 간주한다")
-        void whenAvailableCashNull_treatsAsZero() {
+        @DisplayName("Redis availableCash가 null이면 0으로 보고 DB 잔고로 다시 맞춘다")
+        void whenAvailableCashNull_syncsToDb() {
             givenDbBalance(3_000L);
             givenRedisCash(null, 3_000L);
 
             userAccountService.settleAccounts(Set.of(USERNAME));
 
-            verify(userAccountRedisRepository).updateAccountAfterClose(USERNAME, 3_000L);
-            verify(accountUpdateEventPublisher).publish(USERNAME);
+            verifySyncedTo(3_000L, "NORMAL");
         }
 
         @Test
@@ -183,6 +201,28 @@ class UserAccountServiceTest {
             userAccountService.settleAccounts(Set.of(USERNAME));
 
             verifyNotSynced();
+        }
+
+        @Test
+        @DisplayName("Redis 에 계좌가 아예 없으면(유실·재기동) 0 으로 덮지 않고 DB 값으로 다시 만든다")
+        void whenRedisAccountMissing_rebuildsFromDb() {
+            givenDbAccount(12_000L, AccountStatus.NEGATIVE);
+            given(userAccountRedisRepository.findByUsername(USERNAME)).willReturn(null);
+
+            userAccountService.settleAccounts(Set.of(USERNAME));
+
+            verifySyncedTo(12_000L, "NEGATIVE");
+        }
+
+        @Test
+        @DisplayName("잔고가 같아도 계좌 상태가 다르면 DB 상태로 맞춘다")
+        void whenStatusMismatch_syncsStatus() {
+            givenDbAccount(10_000L, AccountStatus.SUSPENDED);
+            givenRedis(10_000L, 0L, "NORMAL");
+
+            userAccountService.settleAccounts(Set.of(USERNAME));
+
+            verifySyncedTo(10_000L, "SUSPENDED");
         }
     }
 

@@ -103,8 +103,14 @@ public class RedisOrderRequestEventConsumer extends AbstractRedisStreamConsumer 
             return;
         }
 
+        // 사용자 주문 요청 ID (구버전 bff 호환: 없으면 null)
+        Object clientOrderIdRaw = value.get("clientOrderId");
+        String clientOrderId = clientOrderIdRaw == null || clientOrderIdRaw.toString().isBlank()
+                ? null : clientOrderIdRaw.toString();
+
         StockServerOrderRequestEvent request = StockServerOrderRequestEvent
-                .of(username, stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType);
+                .of(username, stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType,
+                        clientOrderId);
 
         if (registry.isClosed(stockCode)) {
             log.info("Market closed. Skip order for stockCode {}", stockCode);

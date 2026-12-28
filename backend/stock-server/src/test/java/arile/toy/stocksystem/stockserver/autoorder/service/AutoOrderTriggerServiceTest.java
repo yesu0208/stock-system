@@ -12,7 +12,7 @@ import arile.toy.stocksystem.stockserver.order.dto.OrderType;
 import arile.toy.stocksystem.stockserver.order.event.StockServerOrderRequestEvent;
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
 import arile.toy.stocksystem.stockserver.order.service.ReserveAmountCalculator;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,7 +45,7 @@ class AutoOrderTriggerServiceTest {
     @Mock private StockServerAutoOrderResponseRepository stockServerAutoOrderResponseRepository;
     @Mock private OrderService orderService;
     @Mock private AutoOrderResponseEventPublisher autoOrderResponseEventPublisher;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 보상 환불은 outbox 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @DisplayName("매수: 현재가가 발동가 이상이면 발동해 자동주문 출처로 주문을 등록하고 응답 삭제·발동 알림을 보낸다")
@@ -138,11 +138,10 @@ class AutoOrderTriggerServiceTest {
         givenTriggerable(1L);
         given(orderService.registerOrder(any(), eq(true))).willThrow(new IllegalStateException("fail"));
         // 주문가 69,500 × 10 = 695,000 → 수수료 104
-        given(accountApiClient.refundReservedCash(USERNAME, 695_104L)).willReturn(true);
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
-        then(accountApiClient).should().refundReservedCash(USERNAME, 695_104L);
+        then(accountCommandRecorder).should().recordRefundCash("auto:1:trigger-refund", USERNAME, 695_104L);
         then(stockServerAutoOrderResponseRepository).should().delete(USERNAME, 1L);
         then(autoOrderResponseEventPublisher).should().publishTriggerFailure(dto, AutoOrderResultCode.TRIGGER_FAILED);
         then(autoOrderResponseEventPublisher).should(never()).publishTrigger(anyString());
@@ -157,23 +156,22 @@ class AutoOrderTriggerServiceTest {
         givenTriggerable(1L);
         givenTriggerable(2L);
         given(orderService.registerOrder(any(), eq(true))).willThrow(new IllegalStateException("fail"));
-        given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-        given(accountApiClient.refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
-        then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
-        then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
+        then(accountCommandRecorder).should().recordRefundStock("auto:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+        then(accountCommandRecorder).should().recordRefundStock("auto:2:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
     }
 
-    @DisplayName("보상 환불이 실패해도 발동 실패 알림은 보낸다")
+    @DisplayName("보상 환불 기록이 실패해도(DB 장애) 발동 실패 알림은 보낸다")
     @Test
     void givenRefundFails_whenCompensating_thenStillPublishesFailure() {
         AutoOrderDto dto = dto(1L, AutoOrderType.BUY, 70_000);
         enqueue(dto);
         givenTriggerable(1L);
         given(orderService.registerOrder(any(), eq(true))).willThrow(new IllegalStateException("fail"));
-        given(accountApiClient.refundReservedCash(anyString(), anyLong())).willReturn(false);
+        willThrow(new IllegalStateException("outbox insert failed"))
+                .given(accountCommandRecorder).recordRefundCash(anyString(), anyString(), anyLong());
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
@@ -190,7 +188,7 @@ class AutoOrderTriggerServiceTest {
 
         assertThatCode(() -> sut.getExternalTickMessageAndTrigger(tick(70_000))).doesNotThrowAnyException();
 
-        then(accountApiClient).shouldHaveNoInteractions();
+        then(accountCommandRecorder).shouldHaveNoInteractions();
         then(autoOrderResponseEventPublisher).should().publishTrigger(USERNAME);
         then(autoOrderResponseEventPublisher).should(never()).publishTriggerFailure(any(), any());
     }
@@ -231,13 +229,12 @@ class AutoOrderTriggerServiceTest {
         enqueue(dto);
         givenTriggerable(1L);
         given(orderService.registerOrder(any(), eq(true))).willThrow(new IllegalStateException("fail"));
-        given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
         willThrow(new IllegalStateException("redis down"))
                 .given(stockServerAutoOrderResponseRepository).delete(USERNAME, 1L);
 
         assertThatCode(() -> sut.getExternalTickMessageAndTrigger(tick(70_000))).doesNotThrowAnyException();
 
-        then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
+        then(accountCommandRecorder).should().recordRefundStock("auto:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
         then(autoOrderResponseEventPublisher).should().publishTriggerFailure(dto, AutoOrderResultCode.TRIGGER_FAILED);
     }
 

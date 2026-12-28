@@ -9,7 +9,7 @@ import arile.toy.stocksystem.stockserver.trailingstop.dto.*;
 import arile.toy.stocksystem.stockserver.trailingstop.event.publisher.TrailingStopResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.trailingstop.registry.TrailingStopBookRegistry;
 import arile.toy.stocksystem.stockserver.trailingstop.repository.StockServerTrailingStopResponseRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,7 +29,7 @@ public class TrailingStopTriggerService {
     private final StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
     private final OrderService orderService;
     private final TrailingStopResponseEventPublisher trailingStopResponseEventPublisher;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 로
     private final ReserveAmountCalculator reserveAmountCalculator;
     private final TrailingStopTrailPersister trailingStopTrailPersister;
 
@@ -117,10 +117,16 @@ public class TrailingStopTriggerService {
                     dto.leverageRatio(), (long) dto.triggerPrice() * dto.orderQuantity());
             long refund = reservedAmount - orderAmount;
 
-            if (refund > 0 && !accountApiClient.refundReservedCash(dto.username(), refund)) {
-                // 차액이 예약된 채로 남음 (장 마감 정산에서 해제됨)
-                log.error("Trailing stop trigger difference refund failed. trailingStopId={}, refund={}",
-                        dto.trailingStopId(), refund);
+            // 차액 환불을 outbox 에 기록 (HTTP 로 바로 보내면 실패 시 차액이 정산 때까지 묶인다)
+            if (refund > 0) {
+                String diffRequestId = "trailing:" + dto.trailingStopId() + ":trigger-diff";
+                try {
+                    accountCommandRecorder.recordRefundCash(diffRequestId, dto.username(), refund);
+                } catch (Exception e) {
+                    // 기록 실패 = DB 장애. 차액은 장 마감 정산이 풀어 주므로 주문 등록은 계속 진행 (수동 확인용 로그)
+                    log.error("CRITICAL: trailing stop trigger diff refund record failed. requestId={}, refund={}",
+                            diffRequestId, refund, e);
+                }
             }
         }
 
@@ -148,23 +154,21 @@ public class TrailingStopTriggerService {
 
     private void compensateFailedTrigger(TrailingStopDto dto) {
 
-        boolean refunded;
+        // HTTP 환불 대신 outbox 기록 (차액은 위에서 이미 기록했으므로 여기서는 남은 예약분만)
+        String requestId = "trailing:" + dto.trailingStopId() + ":trigger-refund";
 
-        if (dto.trailingStopType() == TrailingStopType.BUY) {
-            long orderAmount = reserveAmountCalculator.calculateReserveAmount(
-                    dto.leverageRatio(), (long) dto.triggerPrice() * dto.orderQuantity());
-            refunded = accountApiClient.refundReservedCash(dto.username(), orderAmount);
-        } else {
-            refunded = dto.leverageRatio().isSpot()
-                    ? accountApiClient.refundReservedStock(dto.username(), dto.stockCode(), dto.orderQuantity())
-                    : accountApiClient.refundReservedLeverageStock(dto.username(), dto.stockCode(),
-                    dto.leverageRatio().name(), dto.orderQuantity());
-        }
-
-        if (!refunded) {
-            log.error("CRITICAL: Trailing stop trigger compensation refund FAILED. " +
-                            "Manual intervention required. trailingStopId={}, username={}, stockCode={}, type={}",
-                    dto.trailingStopId(), dto.username(), dto.stockCode(), dto.trailingStopType());
+        try {
+            if (dto.trailingStopType() == TrailingStopType.BUY) {
+                long orderAmount = reserveAmountCalculator.calculateReserveAmount(
+                        dto.leverageRatio(), (long) dto.triggerPrice() * dto.orderQuantity());
+                accountCommandRecorder.recordRefundCash(requestId, dto.username(), orderAmount);
+            } else {
+                accountCommandRecorder.recordRefundStock(requestId, dto.username(), dto.stockCode(),
+                        dto.leverageRatio(), dto.orderQuantity());
+            }
+        } catch (Exception e) {
+            log.error("CRITICAL: trailing stop trigger refund record failed. requestId={}, trailingStopId={}, username={}",
+                    requestId, dto.trailingStopId(), dto.username(), e);
         }
 
         try {

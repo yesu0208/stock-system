@@ -7,6 +7,7 @@ import arile.toy.stocksystem.stockserver.order.event.publisher.OrderResponseEven
 import arile.toy.stocksystem.stockserver.order.repository.OrderRepository;
 import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderResponseRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ class OrderServiceRegisterTest {
     @Mock private OrderResponseEventPublisher orderResponseEventPublisher;
     @Mock private StockServerOrderResponseRepository stockServerOrderResponseRepository;
     @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화 기록
     @Mock private QueuePositionBroadcastService queuePositionBroadcastService;
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
@@ -48,7 +50,7 @@ class OrderServiceRegisterTest {
     void givenSpotBuy_whenRegistering_thenReservesCashAndSavesOrder() {
         // Given
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
@@ -78,7 +80,7 @@ class OrderServiceRegisterTest {
         var registry = new SimpleMeterRegistry();
         sut.setMeterRegistry(registry);
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
@@ -95,7 +97,7 @@ class OrderServiceRegisterTest {
     void givenLeverageBuy_whenRegistering_thenReservesMarginPlusFee() {
         // Given: X2 → 증거금 350,000
         var request = request(OrderType.BUY, LeverageRatio.X2);
-        given(accountApiClient.reserveCash(USERNAME, 350_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(350_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
@@ -111,7 +113,7 @@ class OrderServiceRegisterTest {
     void givenNullLeverage_whenRegistering_thenTreatsAsSpot() {
         // Given
         var request = request(OrderType.BUY, null);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
@@ -127,7 +129,7 @@ class OrderServiceRegisterTest {
     void givenReserveCashFails_whenRegistering_thenPublishesInsufficientBalance() {
         // Given
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(false);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(false);
 
         // When
         OrderEntity result = sut.registerOrder(request, false);
@@ -144,7 +146,7 @@ class OrderServiceRegisterTest {
     void givenSpotSell_whenRegistering_thenReservesStock() {
         // Given
         var request = request(OrderType.SELL, LeverageRatio.SPOT);
-        given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, QUANTITY)).willReturn(true);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
@@ -153,7 +155,7 @@ class OrderServiceRegisterTest {
         // Then
         assertThat(result.getRemainingReservedFee()).isNull();
         assertThat(result.getRemainingReservedMargin()).isNull();
-        then(accountApiClient).should(never()).reserveCash(any(), anyLong());
+        then(accountApiClient).should(never()).reserveCash(any(), anyLong(), any());
         then(queuePositionBroadcastService).should().broadcastFrom(STOCK_CODE, OrderType.SELL, 1L);
     }
 
@@ -162,14 +164,14 @@ class OrderServiceRegisterTest {
     void givenLeverageSell_whenRegistering_thenReservesLeverageStock() {
         // Given
         var request = request(OrderType.SELL, LeverageRatio.X2);
-        given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", QUANTITY)).willReturn(true);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(QUANTITY), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         // When
         sut.registerOrder(request, false);
 
         // Then
-        then(accountApiClient).should(never()).reserveStock(any(), any(), anyInt());
+        then(accountApiClient).should(never()).reserveStock(any(), any(), eq(LeverageRatio.SPOT), anyInt(), any());
     }
 
     @DisplayName("매도 주식 예약에 실패하면 보유 주식 부족 에러를 발행하고 주문을 저장하지 않는다")
@@ -177,7 +179,7 @@ class OrderServiceRegisterTest {
     void givenReserveStockFails_whenRegistering_thenPublishesInsufficientStock() {
         // Given
         var request = request(OrderType.SELL, LeverageRatio.SPOT);
-        given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, QUANTITY)).willReturn(false);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString())).willReturn(false);
 
         // When
         OrderEntity result = sut.registerOrder(request, false);
@@ -204,12 +206,12 @@ class OrderServiceRegisterTest {
         then(orderResponseEventPublisher).should().publish(any(StockServerOrderResponseMessage.class));
     }
 
-    @DisplayName("대기열 등록에 실패하면 주문을 취소 상태로 저장하고, 현금을 환불하고, 내부 에러를 발행한 뒤 예외를 다시 던진다")
+    @DisplayName("대기열 등록에 실패하면 주문을 취소 상태로 저장하고, 현금 예약을 무효화하고, 내부 에러를 발행한 뒤 예외를 다시 던진다")
     @Test
     void givenBuyAndEnqueueFails_whenRegistering_thenCancelsOrderRefundsCashAndRethrows() {
         // Given
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
         willThrow(new IllegalStateException("queue error")).given(orderQueueRegistry).orderEnqueue(any());
 
@@ -223,7 +225,7 @@ class OrderServiceRegisterTest {
         assertThat(entityCaptor.getValue().getOrderStatus()).isEqualTo(OrderStatus.CANCELED);
 
         then(orderQueueRegistry).should().orderCancel(1L, STOCK_CODE);
-        then(accountApiClient).should().refundReservedCash(USERNAME, 700_000L + FEE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
         then(orderResponseEventPublisher).should(never()).publish(any());
         then(stockServerOrderResponseRepository).shouldHaveNoInteractions();
@@ -234,7 +236,7 @@ class OrderServiceRegisterTest {
     void givenBroadcastFails_whenRegistering_thenRemovesFromQueueAndCancels() {
         // Given
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
         willThrow(new IllegalStateException("broadcast error"))
                 .given(queuePositionBroadcastService).broadcastFrom(STOCK_CODE, OrderType.BUY, 1L);
@@ -249,7 +251,7 @@ class OrderServiceRegisterTest {
         ArgumentCaptor<OrderEntity> entityCaptor = ArgumentCaptor.forClass(OrderEntity.class);
         then(orderRepository).should(times(2)).save(entityCaptor.capture());
         assertThat(entityCaptor.getValue().getOrderStatus()).isEqualTo(OrderStatus.CANCELED);
-        then(accountApiClient).should().refundReservedCash(USERNAME, 700_000L + FEE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
     }
 
     @DisplayName("취소 상태 저장까지 실패해도 원래 예외에 첨부한 뒤, 환불과 에러 발행은 그대로 진행한다")
@@ -257,7 +259,7 @@ class OrderServiceRegisterTest {
     void givenCancelSaveFails_whenRegistering_thenAttachesSuppressedAndStillRefunds() {
         // Given
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         given(orderRepository.save(any(OrderEntity.class)))
                 .willAnswer(invocation -> {
                     OrderEntity entity = invocation.getArgument(0);
@@ -276,16 +278,16 @@ class OrderServiceRegisterTest {
                         .extracting(Throwable::getMessage)
                         .isEqualTo("cancel save error"));
 
-        then(accountApiClient).should().refundReservedCash(USERNAME, 700_000L + FEE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
 
-    @DisplayName("현물 매도 주문 저장 자체가 실패하면 취소 처리 없이 예약한 주식만 환불한다")
+    @DisplayName("현물 매도 주문 저장 자체가 실패하면 취소 처리 없이 예약한 주식만 무효화(되돌림)한다")
     @Test
     void givenSpotSellAndSaveFails_whenRegistering_thenRefundsStockWithoutCancel() {
         // Given
         var request = request(OrderType.SELL, LeverageRatio.SPOT);
-        given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, QUANTITY)).willReturn(true);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString())).willReturn(true);
         given(orderRepository.save(any(OrderEntity.class))).willThrow(new IllegalStateException("db error"));
 
         // When & Then
@@ -294,24 +296,23 @@ class OrderServiceRegisterTest {
 
         then(orderRepository).should(times(1)).save(any(OrderEntity.class));
         then(orderQueueRegistry).shouldHaveNoInteractions();
-        then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, QUANTITY);
+        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY));
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
 
-    @DisplayName("레버리지 매도 주문 저장 중 예외가 나면 예약한 레버리지 포지션을 환불한다")
+    @DisplayName("레버리지 매도 주문 저장 중 예외가 나면 예약한 레버리지 포지션 수량을 무효화한다")
     @Test
     void givenLeverageSellAndSaveFails_whenRegistering_thenRefundsLeverageStock() {
         // Given
         var request = request(OrderType.SELL, LeverageRatio.X2);
-        given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", QUANTITY)).willReturn(true);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(QUANTITY), anyString())).willReturn(true);
         given(orderRepository.save(any(OrderEntity.class))).willThrow(new IllegalStateException("db error"));
 
         // When & Then
         assertThatThrownBy(() -> sut.registerOrder(request, false))
                 .isInstanceOf(IllegalStateException.class);
 
-        then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", QUANTITY);
-        then(accountApiClient).should(never()).refundReservedStock(any(), any(), anyInt());
+        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(QUANTITY));
     }
 
     @DisplayName("자동주문에서 발생한 주문은 예외가 나도 환불하지 않고 내부 에러만 발행한다")
@@ -326,6 +327,7 @@ class OrderServiceRegisterTest {
                 .isInstanceOf(IllegalStateException.class);
 
         then(accountApiClient).shouldHaveNoInteractions();
+        then(accountCommandRecorder).shouldHaveNoInteractions();
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
 
@@ -333,7 +335,7 @@ class OrderServiceRegisterTest {
     @Test
     void givenResponseSaveFails_whenRegistering_thenStillReturnsOrder() {
         var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
         willThrow(new IllegalStateException("redis down"))
                 .given(stockServerOrderResponseRepository).save(any(StockServerOrderResponseMessage.class));
@@ -343,7 +345,123 @@ class OrderServiceRegisterTest {
         assertThat(result.getOrderId()).isEqualTo(1L);
         assertThat(result.getOrderStatus()).isEqualTo(OrderStatus.OPEN);
         then(orderResponseEventPublisher).should().publish(any(StockServerOrderResponseMessage.class));
-        then(accountApiClient).should(never()).refundReservedCash(any(), anyLong());
+        then(accountCommandRecorder).shouldHaveNoInteractions();
+    }
+
+    // ===== clientOrderId 멱등 =====
+
+    @DisplayName("같은 clientOrderId 주문이 이미 있으면 새로 예약·저장하지 않고 기존 주문으로 응답한다")
+    @Test
+    void givenExistingClientOrderId_whenRegistering_thenRepliesExisting() {
+        var request = requestWithClientOrderId(OrderType.BUY, "c-1");
+        OrderEntity existing = OrderEntity.of(USERNAME, STOCK_CODE, OrderType.BUY, LeverageRatio.SPOT, PRICE, QUANTITY,
+                OrderStatus.OPEN, QUANTITY, OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null, FEE, null);
+        existing.setOrderId(7L);
+        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(java.util.Optional.of(existing));
+
+        OrderEntity result = sut.registerOrder(request, false);
+
+        assertThat(result).isSameAs(existing);
+        then(accountApiClient).shouldHaveNoInteractions();
+        then(orderRepository).should(never()).save(any());
+        then(orderResponseEventPublisher).should().publish(any(StockServerOrderResponseMessage.class));
+    }
+
+    @DisplayName("clientOrderId 가 있으면 예약 요청 ID 를 그 값으로 고정해 재전송돼도 한 번만 예약된다")
+    @Test
+    void givenClientOrderId_whenRegistering_thenUsesStableReserveRequestId() {
+        var request = requestWithClientOrderId(OrderType.BUY, "c-1");
+        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(java.util.Optional.empty());
+        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE, "order-reserve:user:c-1")).willReturn(true);
+        givenSaveAssignsId();
+
+        OrderEntity result = sut.registerOrder(request, false);
+
+        assertThat(result.getClientOrderId()).isEqualTo("c-1");
+        then(accountApiClient).should().reserveCash(USERNAME, 700_000L + FEE, "order-reserve:user:c-1");
+    }
+
+    @DisplayName("같은 clientOrderId 가 동시에 저장돼 유니크 충돌이 나면 예약을 되돌리지 않고 먼저 저장된 주문으로 응답한다")
+    @Test
+    void givenConcurrentDuplicate_whenSaving_thenRepliesExistingWithoutVoid() {
+        var request = requestWithClientOrderId(OrderType.BUY, "c-1");
+        OrderEntity first = OrderEntity.of(USERNAME, STOCK_CODE, OrderType.BUY, LeverageRatio.SPOT, PRICE, QUANTITY,
+                OrderStatus.OPEN, QUANTITY, OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null, FEE, null);
+        first.setOrderId(7L);
+        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1"))
+                .willReturn(java.util.Optional.empty(), java.util.Optional.of(first));
+        given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE, "order-reserve:user:c-1")).willReturn(true);
+        given(orderRepository.save(any(OrderEntity.class)))
+                .willThrow(new org.springframework.dao.DataIntegrityViolationException("uk_orders_client_order_id"));
+
+        OrderEntity result = sut.registerOrder(request, false);
+
+        assertThat(result).isSameAs(first);
+        then(accountCommandRecorder).shouldHaveNoInteractions();
+        then(orderQueueRegistry).shouldHaveNoInteractions();
+    }
+
+    // ===== 바깥 트랜잭션 안에서의 등록 =====
+
+    @DisplayName("바깥 트랜잭션 안이면 커밋 뒤에 대기열에 넣는다 (커밋 실패 시 유령 주문 방지)")
+    @Test
+    void givenOuterTransaction_whenRegistering_thenEnqueuesAfterCommit() {
+        var request = request(OrderType.SELL, LeverageRatio.SPOT);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString()))
+                .willReturn(true);
+        givenSaveAssignsId();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            sut.registerOrder(request, false);
+
+            then(orderQueueRegistry).shouldHaveNoInteractions();
+            then(orderResponseEventPublisher).shouldHaveNoInteractions();
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+
+            then(orderQueueRegistry).should().orderEnqueue(any());
+            then(orderResponseEventPublisher).should().publish(any(StockServerOrderResponseMessage.class));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @DisplayName("바깥 트랜잭션이 롤백되면 이 주문을 위해 잡은 예약을 무효화하고 대기열에 넣지 않는다")
+    @Test
+    void givenOuterTransactionRolledBack_whenRegistering_thenVoidsReservation() {
+        var request = request(OrderType.SELL, LeverageRatio.SPOT);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString()))
+                .willReturn(true);
+        givenSaveAssignsId();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            sut.registerOrder(request, false);
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(
+                            org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK));
+
+            then(orderQueueRegistry).shouldHaveNoInteractions();
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE),
+                    eq(LeverageRatio.SPOT), eq(QUANTITY));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @DisplayName("OTOCO 청산 주문의 예약 거절은 사용자에게 알리지 않는다 (OTOCO 쪽이 재시도 후 결과를 알림)")
+    @Test
+    void givenOtocoExitRejected_whenRegistering_thenDoesNotPublishError() {
+        var request = new StockServerOrderRequestEvent(
+                USERNAME, STOCK_CODE, OrderType.SELL, PRICE, QUANTITY, LeverageRatio.SPOT,
+                OrderExecutionType.LIMIT, OrderOrigin.OTOCO_TAKE_PROFIT, 3L);
+        given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString()))
+                .willReturn(false);
+
+        assertThat(sut.registerOrder(request, false)).isNull();
+
+        then(orderResponseEventPublisher).shouldHaveNoInteractions();
     }
 
     // ===== helpers =====
@@ -352,6 +470,12 @@ class OrderServiceRegisterTest {
         return new StockServerOrderRequestEvent(
                 USERNAME, STOCK_CODE, orderType, PRICE, QUANTITY, leverageRatio,
                 OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null);
+    }
+
+    private StockServerOrderRequestEvent requestWithClientOrderId(OrderType orderType, String clientOrderId) {
+        return new StockServerOrderRequestEvent(
+                USERNAME, STOCK_CODE, orderType, PRICE, QUANTITY, LeverageRatio.SPOT,
+                OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null, clientOrderId);
     }
 
     private void givenSaveAssignsId() {

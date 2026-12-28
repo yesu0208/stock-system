@@ -15,7 +15,7 @@ import arile.toy.stocksystem.stockserver.trailingstopcancel.event.TrailingStopCa
 import arile.toy.stocksystem.stockserver.trailingstopcancel.event.TrailingStopCancelResponseEvent;
 import arile.toy.stocksystem.stockserver.trailingstopcancel.event.publisher.TrailingStopCancelResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.trailingstopcancel.repository.TrailingStopCancelRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -40,6 +40,8 @@ class TrailingStopCancelServiceTest {
 
     private static final String USERNAME = "user";
     private static final String STOCK_CODE = "005930";
+    // 트레일링 스탑별로 고정된 환불 요청 ID (fixture 의 ID = 1)
+    private static final String REFUND_ID = "trailing:1:cancel-refund";
 
     @InjectMocks private TrailingStopCancelService sut;
 
@@ -48,7 +50,7 @@ class TrailingStopCancelServiceTest {
     @Mock private TrailingStopBookRegistry trailingStopBookRegistry;
     @Mock private TrailingStopCancelResponseEventPublisher trailingStopCancelResponseEventPublisher;
     @Mock private StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @Nested
@@ -64,7 +66,7 @@ class TrailingStopCancelServiceTest {
             sut.registerCancel(request());
 
             then(trailingStopCancelRepository).shouldHaveNoInteractions();
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(trailingStopCancelResponseEventPublisher).shouldHaveNoInteractions();
         }
 
@@ -84,7 +86,7 @@ class TrailingStopCancelServiceTest {
             assertThat(captor.getAllValues())
                     .extracting(TrailingStopCancelResponseEvent::errorCode)
                     .containsExactly(TrailingStopCancelErrorCode.ALREADY_CANCELLED, TrailingStopCancelErrorCode.ALREADY_TRIGGERED);
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(trailingStopCancelRepository).shouldHaveNoInteractions();
         }
 
@@ -95,14 +97,13 @@ class TrailingStopCancelServiceTest {
             TrailingStopEntity entity = entity(TrailingStopType.BUY, LeverageRatio.SPOT);
             entity.setCurrentTriggerPrice(70_100);
             givenActive(entity);
-            given(accountApiClient.refundReservedCash(USERNAME, 721_108L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            InOrder inOrder = inOrder(trailingStopCancelRepository, accountApiClient, trailingStopBookRegistry,
+            InOrder inOrder = inOrder(trailingStopCancelRepository, accountCommandRecorder, trailingStopBookRegistry,
                     stockServerTrailingStopResponseRepository, trailingStopCancelResponseEventPublisher);
             inOrder.verify(trailingStopCancelRepository).saveAndFlush(argThat(c -> c.getTrailingStopId().equals(1L)));
-            inOrder.verify(accountApiClient).refundReservedCash(USERNAME, 721_108L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 721_108L);
             inOrder.verify(trailingStopBookRegistry).remove(STOCK_CODE, 1L);
             inOrder.verify(stockServerTrailingStopResponseRepository).delete(USERNAME, 1L);
             inOrder.verify(trailingStopCancelResponseEventPublisher).publish(argThat(e ->
@@ -113,11 +114,10 @@ class TrailingStopCancelServiceTest {
         @Test
         void givenLeverageBuy_whenCanceling_thenRefundsMargin() {
             givenActive(entity(TrailingStopType.BUY, LeverageRatio.X2));
-            given(accountApiClient.refundReservedCash(USERNAME, 360_608L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, 360_608L);
+            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 360_608L);
         }
 
         @DisplayName("매도 취소: 현물은 주식을, 레버리지는 포지션을 환불한다")
@@ -128,14 +128,12 @@ class TrailingStopCancelServiceTest {
                             entity(TrailingStopType.SELL, LeverageRatio.SPOT), TrailingStopStatus.ACTIVE)))
                     .willReturn(Optional.of(UpdateTrailingStopStatusResult.of(
                             entity(TrailingStopType.SELL, LeverageRatio.X2), TrailingStopStatus.ACTIVE)));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-            given(accountApiClient.refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
 
             sut.registerCancel(request());
             sut.registerCancel(request());
 
-            then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
-            then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
+            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
         }
 
         @DisplayName("이력 저장이 실패하면 환불하지 않고 에러 발행 후 예외를 다시 던진다 (롤백 후 재시도)")
@@ -148,21 +146,21 @@ class TrailingStopCancelServiceTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("db error");
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(trailingStopBookRegistry).shouldHaveNoInteractions();
             then(trailingStopCancelResponseEventPublisher).should().publish(argThat(e ->
                     !e.success() && e.errorCode() == TrailingStopCancelErrorCode.INTERNAL_ERROR));
         }
 
-        @DisplayName("환불이 실패하면 북에서 제거하지 않고 에러 발행 후 예외를 다시 던진다")
+        @DisplayName("환불 명령 기록이 실패하면 북에서 제거하지 않고 에러 발행 후 예외를 다시 던진다")
         @Test
         void givenRefundFails_whenCanceling_thenRethrows() {
             givenActive(entity(TrailingStopType.SELL, LeverageRatio.SPOT));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Stock refund failed");
+                    .hasMessage("outbox insert failed");
 
             then(trailingStopBookRegistry).shouldHaveNoInteractions();
             then(stockServerTrailingStopResponseRepository).shouldHaveNoInteractions();
@@ -174,24 +172,23 @@ class TrailingStopCancelServiceTest {
         @Test
         void givenCashRefundFails_whenCanceling_thenRethrows() {
             givenActive(entity(TrailingStopType.BUY, LeverageRatio.SPOT));
-            given(accountApiClient.refundReservedCash(USERNAME, 721_108L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 721_108L);
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
-                    .hasMessage("Cash refund failed");
+                    .hasMessage("outbox insert failed");
         }
 
         @DisplayName("환불 이후 북 제거·응답 삭제가 실패해도 예외 없이 성공을 발행한다 (이중 환불 방지)")
         @Test
         void givenPostRefundFails_whenCanceling_thenStillSucceeds() {
             givenActive(entity(TrailingStopType.SELL, LeverageRatio.SPOT));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
             willThrow(new IllegalStateException("book error")).given(trailingStopBookRegistry).remove(STOCK_CODE, 1L);
             willThrow(new IllegalStateException("redis down"))
                     .given(stockServerTrailingStopResponseRepository).delete(USERNAME, 1L);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should(times(1)).refundReservedStock(USERNAME, STOCK_CODE, 10);
+            then(accountCommandRecorder).should(times(1)).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
             then(trailingStopCancelResponseEventPublisher).should().publish(argThat(TrailingStopCancelResponseEvent::success));
         }
     }
@@ -209,7 +206,7 @@ class TrailingStopCancelServiceTest {
             sut.forceCancelTrailingStop(1L);
 
             then(trailingStopCancelRepository).shouldHaveNoInteractions();
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("ACTIVE면 이력 저장·환불·북 제거 후 성공을 발행한다")
@@ -217,7 +214,6 @@ class TrailingStopCancelServiceTest {
         void givenActive_whenForceCanceling_thenCancels() {
             given(trailingStopService.updateTrailingStopStatusByCancel(1L)).willReturn(
                     UpdateTrailingStopStatusResult.of(entity(TrailingStopType.SELL, LeverageRatio.SPOT), TrailingStopStatus.ACTIVE));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
 
             sut.forceCancelTrailingStop(1L);
 
@@ -226,14 +222,15 @@ class TrailingStopCancelServiceTest {
             then(trailingStopCancelResponseEventPublisher).should().publish(argThat(TrailingStopCancelResponseEvent::success));
         }
 
-        @DisplayName("환불이 실패해도 예외를 던지지 않는다 (장 마감 정산에서 예약 해제)")
+        // 환불은 outbox 기록 → 실패 = DB 오류 → 삼키지 않고 롤백
+        @DisplayName("환불 명령 기록이 실패하면 예외를 던져 상태 변경까지 롤백되게 한다")
         @Test
-        void givenRefundFails_whenForceCanceling_thenSwallows() {
+        void givenRefundFails_whenForceCanceling_thenRethrows() {
             given(trailingStopService.updateTrailingStopStatusByCancel(1L)).willReturn(
                     UpdateTrailingStopStatusResult.of(entity(TrailingStopType.SELL, LeverageRatio.SPOT), TrailingStopStatus.ACTIVE));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
 
-            sut.forceCancelTrailingStop(1L);
+            assertThatThrownBy(() -> sut.forceCancelTrailingStop(1L)).isInstanceOf(IllegalStateException.class);
 
             then(trailingStopCancelResponseEventPublisher).shouldHaveNoInteractions();
         }

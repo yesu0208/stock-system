@@ -3,10 +3,13 @@ package arile.toy.stocksystem.stockserver.market.phase;
 import arile.toy.stocksystem.stockserver.external.stock.checker.MarketTimeChecker;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandOutboxPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
 
 /**
  * 애프터마켓(16:00:05~20:00:00) 종료 후 미체결/미발동 주문을 정리하는 작업.
@@ -32,6 +35,12 @@ public class AfterMarketCloseJob {
     private final ExternalStockProperties externalStockProperties;
     private final AfterMarketCloseCoordinator afterMarketCloseCoordinator;
     private final MarketTimeChecker marketTimeChecker;
+    private final AccountCommandOutboxPublisher accountCommandOutboxPublisher;
+
+    /** 정리 실패 건 재시도 횟수·간격 */
+    private static final int CLEANUP_ATTEMPTS = 3;
+    /** 테스트에서 0 으로 바꿀 수 있게 인스턴스 필드 */
+    long cleanupRetryDelayMillis = 10_000L;
 
     @Scheduled(cron = "0 5 20 * * MON-FRI", zone = "Asia/Seoul")
     public void runAfterMarketCloseJob() {
@@ -49,12 +58,15 @@ public class AfterMarketCloseJob {
         log.info("[AfterMarketCloseJob] after-market close job started.");
 
         try {
-            // 정리 실패 건이 있어도 완료 표시·정산까지 진행 (정산이 묶인 예약금을 풀어 주는 안전망)
-            marketCloseCleanupService.cleanUp(externalStockProperties.getOpen());
+            // 정리 실패 건은 몇 번 더 시도 (한 번만 시도하면 실패한 주문이 다음 날 warmup 으로 부활한다)
+            // 그래도 남으면 완료 표시·정산까지 진행 (정산이 묶인 예약금을 풀어 주는 안전망)
+            cleanUpWithRetry();
 
             boolean isLast = afterMarketCloseCoordinator.markDoneAndCheckLast();
 
             if (isLast) {
+                // 취소로 생긴 환불 명령을 먼저 최대한 보낸 뒤 정산 (정산과 늦은 환불이 섞이지 않게)
+                accountCommandOutboxPublisher.drain(Duration.ofSeconds(60));
                 accountApiClient.settleAll();
                 marketClosePublisher.publishMarketClose("AFTER");
                 log.info("[AfterMarketCloseJob] all groups finished cancel. settle-all triggered by this server.");
@@ -69,6 +81,24 @@ public class AfterMarketCloseJob {
 
         } finally {
             afterMarketCloseLock.release();
+        }
+    }
+
+    private void cleanUpWithRetry() {
+        for (int attempt = 1; attempt <= CLEANUP_ATTEMPTS; attempt++) {
+            int failures = marketCloseCleanupService.cleanUp(externalStockProperties.getOpen());
+            if (failures == 0) {
+                return;
+            }
+            log.warn("[AfterMarketCloseJob] cleanup failures={} (attempt {}/{})", failures, attempt, CLEANUP_ATTEMPTS);
+            if (attempt < CLEANUP_ATTEMPTS) {
+                try {
+                    Thread.sleep(cleanupRetryDelayMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 }

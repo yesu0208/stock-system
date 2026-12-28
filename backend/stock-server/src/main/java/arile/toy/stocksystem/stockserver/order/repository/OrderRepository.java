@@ -31,6 +31,9 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 
     List<OrderEntity> findAllByOrderStatusInAndStockCodeIn(List<OrderStatus> statuses, List<String> stockCodes);
 
+    /** 같은 사용자 요청이 이미 주문이 됐는지 */
+    Optional<OrderEntity> findByUsernameAndClientOrderId(String username, String clientOrderId);
+
     @Query("""
             select o from OrderEntity o
             where o.username = :username

@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.trade.service;
 
+import arile.toy.stocksystem.stockserver.exception.OrderNotFoundException;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.lock.StockLockRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.OrderDto;
@@ -88,6 +89,10 @@ public class TradeMatchingService {
             TradeResult tradeResult;
             try {
                 tradeResult = tradeExecutionService.executeSellTrade(sell, tradePrice, executable);
+            } catch (OrderNotFoundException e) {
+                // DB 에 없는 유령 주문: 큐에 되돌리지 않고 버림 (되돌리면 매 틱 같은 실패로 이 쪽 매칭이 막힘)
+                log.error("Dropping ghost order not found in DB. orderId={}", sell.orderId(), e);
+                continue;
             } catch (Exception e) {
                 // 체결 트랜잭션 실패(롤백): 꺼낸 주문을 대기열로 되돌리고 이번 틱 매칭 중단
                 log.error("Sell trade execution failed. orderId={}", sell.orderId(), e);
@@ -102,11 +107,11 @@ public class TradeMatchingService {
 
             tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(tradeResult.tradeEntity()));
 
-            int remaining = sell.remainingQuantity() - executable;
-            finalizeOrderAfterExecution(sell, remaining);
+            // 실제 체결 수량·남은 수량은 DB 기준 결과값을 씀 (요청 수량보다 줄었을 수 있음)
+            finalizeOrderAfterExecution(sell, tradeResult.remainingQuantity());
             executed = true;
 
-            leftQuantity -= executable;
+            leftQuantity -= tradeResult.executedQuantity();
         }
         return executed;
     }
@@ -131,6 +136,10 @@ public class TradeMatchingService {
             TradeResult tradeResult;
             try {
                 tradeResult = tradeExecutionService.executeBuyTrade(buy, tradePrice, executable);
+            } catch (OrderNotFoundException e) {
+                // DB 에 없는 유령 주문: 큐에 되돌리지 않고 버림 (되돌리면 매 틱 같은 실패로 이 쪽 매칭이 막힘)
+                log.error("Dropping ghost order not found in DB. orderId={}", buy.orderId(), e);
+                continue;
             } catch (Exception e) {
                 // 체결 트랜잭션 실패(롤백): 꺼낸 주문을 대기열로 되돌리고 이번 틱 매칭 중단
                 log.error("Buy trade execution failed. orderId={}", buy.orderId(), e);
@@ -145,11 +154,11 @@ public class TradeMatchingService {
 
             tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(tradeResult.tradeEntity()));
 
-            int remaining = buy.remainingQuantity() - executable;
-            finalizeOrderAfterExecution(buy, remaining);
+            // 실제 체결 수량·남은 수량은 DB 기준 결과값을 씀 (요청 수량보다 줄었을 수 있음)
+            finalizeOrderAfterExecution(buy, tradeResult.remainingQuantity());
             executed = true;
 
-            leftQuantity -= executable;
+            leftQuantity -= tradeResult.executedQuantity();
         }
         return executed;
     }
@@ -183,6 +192,11 @@ public class TradeMatchingService {
             TradeResult sellResult;
             try {
                 sellResult = tradeExecutionService.executeSellTrade(sell, tradePrice, executable);
+            } catch (OrderNotFoundException e) {
+                // 유령 매도 주문은 버리고, 매수는 대기열로 되돌린 뒤 다음 쌍으로
+                log.error("Dropping ghost order not found in DB. orderId={}", sell.orderId(), e);
+                orderQueueRegistry.orderEnqueue(buy);
+                continue;
             } catch (Exception e) {
                 // 매도 체결 실패(롤백): 아직 체결 전인 매수·매도 모두 대기열로 되돌리고 중단
                 log.error("Call auction sell execution failed. orderId={}", sell.orderId(), e);
@@ -193,8 +207,9 @@ public class TradeMatchingService {
 
             if (sellResult != null) {
                 tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(sellResult.tradeEntity()));
-                int remaining = sell.remainingQuantity() - executable;
-                finalizeOrderAfterExecution(sell, remaining);
+                // DB 기준 남은 수량, 매수는 실제 매도 체결 수량만큼만
+                finalizeOrderAfterExecution(sell, sellResult.remainingQuantity());
+                executable = sellResult.executedQuantity();
                 executed = true;
             } else {
                 log.info("skip canceled order.");
@@ -203,6 +218,11 @@ public class TradeMatchingService {
             TradeResult buyResult;
             try {
                 buyResult = tradeExecutionService.executeBuyTrade(buy, tradePrice, executable);
+            } catch (OrderNotFoundException e) {
+                // 유령 매수 주문은 버림
+                log.error("Dropping ghost order not found in DB. orderId={}", buy.orderId(), e);
+                leftQuantity -= executable;
+                continue;
             } catch (Exception e) {
                 // 매수 체결 실패(롤백): 매도는 이미 처리됐으므로 매수만 대기열로 되돌리고 중단
                 log.error("Call auction buy execution failed. orderId={}", buy.orderId(), e);
@@ -212,8 +232,7 @@ public class TradeMatchingService {
 
             if (buyResult != null) {
                 tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(buyResult.tradeEntity()));
-                int remaining = buy.remainingQuantity() - executable;
-                finalizeOrderAfterExecution(buy, remaining);
+                finalizeOrderAfterExecution(buy, buyResult.remainingQuantity());
                 executed = true;
             } else {
                 log.info("skip canceled order.");

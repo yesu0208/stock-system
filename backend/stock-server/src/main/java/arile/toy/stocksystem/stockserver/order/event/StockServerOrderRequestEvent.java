@@ -18,13 +18,28 @@ public record StockServerOrderRequestEvent(
         LeverageRatio leverageRatio,
         OrderExecutionType orderExecutionType,
         OrderOrigin origin,
-        Long originId // autoOrderId / otocoId / trailingStopId. MANUAL이면 null
+        Long originId, // autoOrderId / otocoId / trailingStopId. MANUAL이면 null
+        String clientOrderId // 사용자 주문 요청 ID (FIX ClOrdID). 트리거 주문은 null
 ) {
+    /** clientOrderId 없이 만드는 생성자 (중복 방지가 필요 없는 내부 주문용) */
+    public StockServerOrderRequestEvent(String username, String stockCode, OrderType orderType, Integer orderPrice,
+                                        Integer orderQuantity, LeverageRatio leverageRatio,
+                                        OrderExecutionType orderExecutionType, OrderOrigin origin, Long originId) {
+        this(username, stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType,
+                origin, originId, null);
+    }
+
     public static StockServerOrderRequestEvent of(String username, String stockCode, OrderType orderType,
                                                   Integer orderPrice, Integer orderQuantity, LeverageRatio leverageRatio,
                                                   OrderExecutionType orderExecutionType) {
+        return of(username, stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType, null);
+    }
+
+    public static StockServerOrderRequestEvent of(String username, String stockCode, OrderType orderType,
+                                                  Integer orderPrice, Integer orderQuantity, LeverageRatio leverageRatio,
+                                                  OrderExecutionType orderExecutionType, String clientOrderId) {
         return new StockServerOrderRequestEvent(username, stockCode, orderType, orderPrice, orderQuantity,
-                leverageRatio, orderExecutionType, OrderOrigin.MANUAL, null);
+                leverageRatio, orderExecutionType, OrderOrigin.MANUAL, null, clientOrderId);
     }
 
     public static StockServerOrderRequestEvent fromAutoOrderDto(AutoOrderDto autoOrderDto) {

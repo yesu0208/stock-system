@@ -68,6 +68,10 @@ public class OrderEntity {
 
     private Long remainingReservedMargin;
 
+    // 사용자 주문 요청 ID (username 과 함께 유니크). 트리거로 생긴 주문은 null
+    @Column(length = 64)
+    private String clientOrderId;
+
     public static OrderEntity of(String username, String stockCode, OrderType orderType, LeverageRatio leverageRatio,
                                  Integer orderPrice, Integer orderQuantity,
                                  OrderStatus orderStatus, Integer remainingQuantity,

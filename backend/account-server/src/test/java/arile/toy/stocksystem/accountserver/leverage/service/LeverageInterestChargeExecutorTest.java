@@ -44,6 +44,9 @@ class LeverageInterestChargeExecutorTest {
     @InjectMocks
     private LeverageInterestChargeExecutor executor;
 
+    // 같은 포지션·같은 청구 기준일 이자는 Redis 에 한 번만 차감하도록 넘기는 반영 키
+    private static final String INTEREST_KEY = "account:applied:interest:1:" + TODAY;
+
     private LeveragePositionEntity givenPosition() {
         LeveragePositionEntity position =
                 LeveragePositionEntity.of(USERNAME, STOCK_CODE, LeverageRatio.X2, 10, 730_000L, 730_100L);
@@ -70,14 +73,14 @@ class LeverageInterestChargeExecutorTest {
     void chargesInterestAndMarksChargedDate() {
         LeveragePositionEntity position = givenPosition();
         UserAccountEntity account = givenAccount(10_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L)).willReturn(true);
+        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L, INTEREST_KEY)).willReturn(true);
 
         charge();
 
         assertThat(account.getBalance()).isEqualTo(9_745L);
         assertThat(account.getAccountStatus()).isEqualTo(AccountStatus.NORMAL);
         verify(userAccountRepository).save(account);
-        verify(accountBalanceCommand).debitAvailableCash(USERNAME, 255L);
+        verify(accountBalanceCommand).debitAvailableCash(USERNAME, 255L, INTEREST_KEY);
         verifyNoInteractions(userAccountRedisRepository);
 
         assertThat(position.getLastInterestChargedDate()).isEqualTo(TODAY);
@@ -89,7 +92,7 @@ class LeverageInterestChargeExecutorTest {
     void whenBalanceBecomesZero_staysNormal() {
         givenPosition();
         UserAccountEntity account = givenAccount(255L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L)).willReturn(true);
+        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L, INTEREST_KEY)).willReturn(true);
 
         charge();
 
@@ -103,7 +106,7 @@ class LeverageInterestChargeExecutorTest {
     void whenBalanceNegative_convertsToNegative() {
         givenPosition();
         UserAccountEntity account = givenAccount(100L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L)).willReturn(true);
+        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L, INTEREST_KEY)).willReturn(true);
 
         charge();
 
@@ -119,7 +122,7 @@ class LeverageInterestChargeExecutorTest {
     void whenAccountNotNormal_keepsStatus(AccountStatus status) {
         givenPosition();
         UserAccountEntity account = givenAccount(-1_000L, status);
-        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L)).willReturn(true);
+        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L, INTEREST_KEY)).willReturn(true);
 
         charge();
 
@@ -160,7 +163,7 @@ class LeverageInterestChargeExecutorTest {
     void whenDebitFails_throws() {
         LeveragePositionEntity position = givenPosition();
         givenAccount(10_000L, AccountStatus.NORMAL);
-        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L)).willReturn(false);
+        given(accountBalanceCommand.debitAvailableCash(USERNAME, 255L, INTEREST_KEY)).willReturn(false);
 
         assertThatThrownBy(this::charge)
                 .isInstanceOf(IllegalStateException.class)

@@ -1,6 +1,8 @@
 package arile.toy.stocksystem.stockserver.trade.service;
 
+import arile.toy.stocksystem.stockserver.exception.OrderNotFoundException;
 import arile.toy.stocksystem.stockserver.order.dto.OrderDto;
+import arile.toy.stocksystem.stockserver.order.dto.OrderOrigin;
 import arile.toy.stocksystem.stockserver.order.dto.OrderStatus;
 import arile.toy.stocksystem.stockserver.order.entity.OrderEntity;
 import arile.toy.stocksystem.stockserver.order.repository.OrderRepository;
@@ -41,10 +43,22 @@ public class TradeExecutionService {
     private TradeResult execute(OrderDto orderDto, int tradePrice, int executable, TradeType tradeType) {
 
         OrderEntity orderEntity = orderRepository.findByIdForUpdate(orderDto.orderId())
-                .orElseThrow(() -> new IllegalArgumentException("Order not found."));
+                .orElseThrow(() -> new OrderNotFoundException(orderDto.orderId()));   // 유령 주문 구분
 
         if (orderEntity.getOrderStatus() != OrderStatus.OPEN &&
                 orderEntity.getOrderStatus() != OrderStatus.PARTIAL) {
+            return null;
+        }
+
+        // 체결 수량은 잠근 DB 엔티티의 잔량을 넘지 못하게 함
+        // (메모리 DTO 의 잔량을 쓰면 큐에 같은 주문이 두 개 들어가거나 DTO 가 낡았을 때 초과 체결된다)
+        int entityRemaining = orderEntity.getRemainingQuantity();
+        if (executable > entityRemaining) {
+            log.warn("Executable capped by DB remaining quantity. orderId={}, requested={}, dbRemaining={}, dtoRemaining={}",
+                    orderDto.orderId(), executable, entityRemaining, orderDto.remainingQuantity());
+            executable = entityRemaining;
+        }
+        if (executable <= 0) {
             return null;
         }
 
@@ -66,17 +80,20 @@ public class TradeExecutionService {
                         orderDto.leverageRatio(),
                         orderDto.origin(), orderDto.originId())
         );
-        int remainingQuantity = orderDto.remainingQuantity() - executable;
+        // 남은 수량도 DB 엔티티 기준
+        int remainingQuantity = entityRemaining - executable;
         orderEntity.setOrderStatus(remainingQuantity > 0 ? OrderStatus.PARTIAL : OrderStatus.FILLED);
         orderEntity.setRemainingQuantity(remainingQuantity);
         orderRepository.save(orderEntity);
 
-        if (orderEntity.getOrderStatus() == OrderStatus.FILLED) {
-            otocoOrderLifecycleListener.onOrderFilled(orderEntity.getOrderId());
-        } else {
-            // 완전체결 전 부분체결이 일어날 때마다 OTOCO 쪽에 잔량 갱신을 알림
-            // (OTOCO와 무관한 일반 주문이면 리스너 내부에서 조용히 no-op 처리됨)
-            otocoOrderLifecycleListener.onOrderPartiallyFilled(orderEntity.getOrderId(), remainingQuantity);
+        // OTOCO 진입 주문일 때만 OTOCO 쪽 처리 (모든 체결마다 OTOCO 테이블을 FOR UPDATE 로 조회하지 않게)
+        if (orderDto.origin() == OrderOrigin.OTOCO_ENTRY) {
+            if (orderEntity.getOrderStatus() == OrderStatus.FILLED) {
+                otocoOrderLifecycleListener.onOrderFilled(orderEntity.getOrderId());
+            } else {
+                // 완전체결 전 부분체결이 일어날 때마다 OTOCO 쪽에 잔량 갱신을 알림
+                otocoOrderLifecycleListener.onOrderPartiallyFilled(orderEntity.getOrderId(), remainingQuantity);
+            }
         }
 
         tradeOutboxRecorder.record(
@@ -89,6 +106,6 @@ public class TradeExecutionService {
                 )
         );
 
-        return TradeResult.of(tradeEntity);
+        return TradeResult.of(tradeEntity, remainingQuantity);
     }
 }

@@ -8,6 +8,8 @@ import arile.toy.stocksystem.accountserver.leverage.event.publisher.LiquidationE
 import arile.toy.stocksystem.accountserver.leverage.repository.LeverageLiquidationRepository;
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
 import arile.toy.stocksystem.accountserver.stockprice.repository.StockSummaryRedisRepository;
+import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
+import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
@@ -39,6 +41,7 @@ public class LeverageLiquidationExecutor {
     private final AccountMarginStatusSyncer accountMarginStatusSyncer;
     private final LiquidationEventPublisher liquidationEventPublisher;
     private final AccountBalanceCommand accountBalanceCommand;
+    private final TradeCostCalculator tradeCostCalculator;   // 청산 매도 수수료·세금
 
     /**
      * 포지션 하나를 청산한다. 계좌 락과 포지션 락을 함께 잡기 위해 트랜잭션을 개별 분리했다
@@ -69,7 +72,11 @@ public class LeverageLiquidationExecutor {
         long proceeds = quantity * settlementPrice;
         long loanAmount = position.getLoanAmount();
 
-        long netAfterRepay = proceeds - loanAmount;
+        // 강제 청산도 시장에서 파는 것이므로 일반 매도와 같이 수수료·거래세를 뺀다
+        long fee = tradeCostCalculator.calculateFee(proceeds);
+        long tax = tradeCostCalculator.calculateTax(proceeds);
+
+        long netAfterRepay = proceeds - loanAmount - fee - tax;
         long shortfall = netAfterRepay < 0 ? -netAfterRepay : 0L;
 
         UserAccountEntity account = userAccountRepository.findByUsernameForUpdate(position.getUsername())
@@ -104,7 +111,9 @@ public class LeverageLiquidationExecutor {
         accountMarginStatusSyncer.resync(username);
 
         // Redis availableCash에도 netAfterRepay를 반영해야 한다 (아래 별도로 짚음)
-        boolean credited = accountBalanceCommand.creditAvailableCash(username, netAfterRepay);
+        // 반영 표시 키로 재시도 이중 반영 방지 (포지션 ID 기준 한 번만)
+        boolean credited = accountBalanceCommand.creditAvailableCash(username, netAfterRepay,
+                AppliedTradeKey.ofOperation("liquidation", String.valueOf(positionId)));
         if (!credited) {
             log.error("Redis availableCash credit failed for liquidation. username={}, stockCode={}, netAfterRepay={}",
                     username, stockCode, netAfterRepay);
@@ -116,8 +125,9 @@ public class LeverageLiquidationExecutor {
                 LiquidationExecutedEvent.of(username, stockCode, leverageRatio, quantity, settlementPrice, shortfall));
 
         log.warn("[Liquidation] executed. username={}, stockCode={}, leverageRatio={}, quantity={}, " +
-                        "settlementPrice={}, proceeds={}, repaidLoan={}, shortfall={}, balanceAfter={}",
-                username, stockCode, leverageRatio, quantity, settlementPrice, proceeds, loanAmount, shortfall, account.getBalance());
+                        "settlementPrice={}, proceeds={}, repaidLoan={}, fee={}, tax={}, shortfall={}, balanceAfter={}",
+                username, stockCode, leverageRatio, quantity, settlementPrice, proceeds, loanAmount, fee, tax, shortfall,
+                account.getBalance());
 
         return shortfall > 0;
     }

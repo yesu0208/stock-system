@@ -9,6 +9,7 @@ import arile.toy.stocksystem.stockserver.autoorder.repository.StockServerAutoOrd
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import arile.toy.stocksystem.stockserver.order.service.ReserveAmountCalculator;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,7 @@ class AutoOrderServiceTest {
     @Mock private AutoOrderResponseEventPublisher autoOrderResponseEventPublisher;
     @Mock private StockServerAutoOrderResponseRepository stockServerAutoOrderResponseRepository;
     @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @Nested
@@ -55,7 +57,7 @@ class AutoOrderServiceTest {
         @Test
         void givenSpotBuy_whenRegistering_thenReservesAndSaves() {
             var request = request(AutoOrderType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerAutoOrder(request);
@@ -76,19 +78,19 @@ class AutoOrderServiceTest {
         @Test
         void givenLeverageBuy_whenRegistering_thenReservesMarginPlusFee() {
             var request = request(AutoOrderType.BUY, LeverageRatio.X2);
-            given(accountApiClient.reserveCash(USERNAME, 350_105L)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(350_105L), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerAutoOrder(request);
 
-            then(accountApiClient).should().reserveCash(USERNAME, 350_105L);
+            then(accountApiClient).should().reserveCash(eq(USERNAME), eq(350_105L), anyString());
         }
 
         @DisplayName("레버리지 비율이 없으면 현물로 저장한다")
         @Test
         void givenNullLeverage_whenRegistering_thenSavesAsSpot() {
             var request = request(AutoOrderType.BUY, null);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerAutoOrder(request);
@@ -100,7 +102,7 @@ class AutoOrderServiceTest {
         @Test
         void givenReserveCashFails_whenRegistering_thenPublishesInsufficientBalance() {
             var request = request(AutoOrderType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(false);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(false);
 
             sut.registerAutoOrder(request);
 
@@ -111,23 +113,23 @@ class AutoOrderServiceTest {
         @DisplayName("현물 매도는 주식을, 레버리지 매도는 레버리지 포지션을 예약한다")
         @Test
         void givenSell_whenRegistering_thenReservesStockOrLeverage() {
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-            given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerAutoOrder(request(AutoOrderType.SELL, LeverageRatio.SPOT));
             sut.registerAutoOrder(request(AutoOrderType.SELL, LeverageRatio.X2));
 
-            then(accountApiClient).should().reserveStock(USERNAME, STOCK_CODE, 10);
-            then(accountApiClient).should().reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
-            then(accountApiClient).should(never()).reserveCash(anyString(), anyLong());
+            then(accountApiClient).should().reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString());
+            then(accountApiClient).should().reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString());
+            then(accountApiClient).should(never()).reserveCash(anyString(), anyLong(), anyString());
         }
 
         @DisplayName("주식 예약에 실패하면 보유 주식 부족 에러를 발행하고 저장하지 않는다")
         @Test
         void givenReserveStockFails_whenRegistering_thenPublishesInsufficientStock() {
             var request = request(AutoOrderType.SELL, LeverageRatio.SPOT);
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(false);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(false);
 
             sut.registerAutoOrder(request);
 
@@ -139,7 +141,7 @@ class AutoOrderServiceTest {
         @Test
         void givenEnqueueFails_whenRegistering_thenCancelsRefundsAndRethrows() {
             var request = request(AutoOrderType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
             willThrow(new IllegalStateException("queue error")).given(autoOrderQueueRegistry).autoOrderEnqueue(any());
 
@@ -152,7 +154,7 @@ class AutoOrderServiceTest {
             assertThat(captor.getValue().getAutoOrderStatus()).isEqualTo(AutoOrderStatus.CANCELED);
 
             then(autoOrderQueueRegistry).should().autoOrderCancel(1L, STOCK_CODE);
-            then(accountApiClient).should().refundReservedCash(USERNAME, SPOT_RESERVE);
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE));
             then(autoOrderResponseEventPublisher).should().publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
             then(stockServerAutoOrderResponseRepository).shouldHaveNoInteractions();
         }
@@ -161,33 +163,33 @@ class AutoOrderServiceTest {
         @Test
         void givenSaveFails_whenRegistering_thenRefundsOnly() {
             var request = request(AutoOrderType.SELL, LeverageRatio.X2);
-            given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString())).willReturn(true);
             given(autoOrderRepository.save(any(AutoOrderEntity.class))).willThrow(new IllegalStateException("db error"));
 
             assertThatThrownBy(() -> sut.registerAutoOrder(request)).isInstanceOf(IllegalStateException.class);
 
             then(autoOrderRepository).should(times(1)).save(any());
             then(autoOrderQueueRegistry).shouldHaveNoInteractions();
-            then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10));
         }
 
         @DisplayName("저장 실패 시 현물 매도는 보유 주식을 환불한다")
         @Test
         void givenSpotSellSaveFails_whenRegistering_thenRefundsStock() {
             var request = request(AutoOrderType.SELL, LeverageRatio.SPOT);
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(true);
             given(autoOrderRepository.save(any(AutoOrderEntity.class))).willThrow(new IllegalStateException("db error"));
 
             assertThatThrownBy(() -> sut.registerAutoOrder(request)).isInstanceOf(IllegalStateException.class);
 
-            then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10));
         }
 
         @DisplayName("등록 후 Redis 응답 저장이 실패해도 예외 없이 응답을 발행한다 (재시도로 인한 중복 등록 방지)")
         @Test
         void givenResponseSaveFails_whenRegistering_thenDoesNotThrow() {
             var request = request(AutoOrderType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
             willThrow(new IllegalStateException("redis down"))
                     .given(stockServerAutoOrderResponseRepository).save(any());
@@ -195,14 +197,14 @@ class AutoOrderServiceTest {
             sut.registerAutoOrder(request);
 
             then(autoOrderResponseEventPublisher).should().publish(any(StockServerAutoOrderResponseMessage.class));
-            then(accountApiClient).should(never()).refundReservedCash(anyString(), anyLong());
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("대기열 등록 실패 후 취소 처리까지 실패해도 환불·에러 발행하고 원래 예외에 취소 실패를 덧붙여 던진다")
         @Test
         void givenCancelAlsoFails_whenRegistering_thenRefundsAndRethrowsWithSuppressed() {
             var request = request(AutoOrderType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, SPOT_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(SPOT_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
             willThrow(new IllegalStateException("queue error")).given(autoOrderQueueRegistry).autoOrderEnqueue(any());
             willThrow(new IllegalStateException("cancel error")).given(autoOrderQueueRegistry).autoOrderCancel(1L, STOCK_CODE);
@@ -216,7 +218,7 @@ class AutoOrderServiceTest {
 
             // 취소 처리가 대기열 제거에서 실패했으므로 CANCELED 저장까지 가지 않음 (최초 저장 1번만)
             then(autoOrderRepository).should(times(1)).save(any(AutoOrderEntity.class));
-            then(accountApiClient).should().refundReservedCash(USERNAME, SPOT_RESERVE);
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE));
             then(autoOrderResponseEventPublisher).should().publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
         }
     }

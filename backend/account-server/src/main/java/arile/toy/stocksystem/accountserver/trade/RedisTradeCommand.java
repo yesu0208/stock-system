@@ -11,6 +11,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class RedisTradeCommand implements TradeCommand {
 
+    /** Lua 반환값: 반영함 */
+    static final long APPLIED = 1L;
+    /** Lua 반환값: 이미 반영된 체결(재시도) — 성공으로 취급 */
+    static final long ALREADY_APPLIED = 2L;
+
     private final StringRedisTemplate redisTemplate;
     private final DefaultRedisScript<Long> buyTradeScript;
     private final DefaultRedisScript<Long> sellTradeScript;
@@ -18,29 +23,39 @@ public class RedisTradeCommand implements TradeCommand {
     @Override
     public boolean applyBuyTrade(
             String username, String stockCode, int totalQuantity,
-            long totalAmount, long totalCostAmount, long tradeAmount, long differenceAmount
+            long totalAmount, long totalCostAmount,
+            int executedQuantity, long reservedDecrease, long availableIncrease,
+            String appliedKey
     ) {
-        return execute(buyTradeScript, username, totalQuantity, totalAmount, tradeAmount, stockCode, differenceAmount, totalCostAmount);
+        // ARGV 순서는 AccountLuaConfig.buyTradeScript 주석과 같음
+        Long result = redisTemplate.execute(
+                buyTradeScript,
+                List.of(key(username), appliedKey),
+                String.valueOf(totalQuantity), String.valueOf(totalAmount), String.valueOf(totalCostAmount), stockCode,
+                String.valueOf(executedQuantity), String.valueOf(reservedDecrease), String.valueOf(availableIncrease),
+                String.valueOf(AppliedTradeKey.TTL_SECONDS)
+        );
+        return isApplied(result);
     }
 
     @Override
     public boolean applySellTrade(
             String username, String stockCode, int totalQuantity,
-            long totalAmount, long totalCostAmount, long tradeAmount, long differenceAmount
+            long totalAmount, long totalCostAmount, long netCashCredit,
+            String appliedKey
     ) {
-        return execute(sellTradeScript, username, totalQuantity, totalAmount, tradeAmount, stockCode, differenceAmount, totalCostAmount);
+        // ARGV 순서는 AccountLuaConfig.sellTradeScript 주석과 같음
+        Long result = redisTemplate.execute(
+                sellTradeScript,
+                List.of(key(username), appliedKey),
+                String.valueOf(totalQuantity), String.valueOf(totalAmount), String.valueOf(totalCostAmount), stockCode,
+                String.valueOf(netCashCredit), String.valueOf(AppliedTradeKey.TTL_SECONDS)
+        );
+        return isApplied(result);
     }
 
-    private boolean execute(
-            DefaultRedisScript<Long> script, String username,
-            int arg1, long arg2, long arg3, String arg4, long arg5, long arg6
-    ) {
-        Long result = redisTemplate.execute(
-                script,
-                List.of(key(username)),
-                String.valueOf(arg1), String.valueOf(arg2), String.valueOf(arg3), arg4, String.valueOf(arg5), String.valueOf(arg6)
-        );
-        return result != null && result == 1L;
+    static boolean isApplied(Long result) {
+        return result != null && (result == APPLIED || result == ALREADY_APPLIED);
     }
 
     private String key(String username) {

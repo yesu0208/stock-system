@@ -14,9 +14,10 @@ import arile.toy.stocksystem.bffserver.user.dto.UserDto;
 import arile.toy.stocksystem.bffserver.user.dto.UserLoginRequest;
 import arile.toy.stocksystem.bffserver.user.dto.UserSignUpRequest;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
-import arile.toy.stocksystem.bffserver.user.event.UserCreatedEvent;
 import arile.toy.stocksystem.bffserver.user.event.publisher.UserCreatedEventPublisher;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
+import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxEntity;
+import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxRepository;
 import arile.toy.stocksystem.bffserver.user.repository.UserRepository;
 import arile.toy.stocksystem.bffserver.user.storage.ProfileImageStorage;
 import jakarta.servlet.http.Cookie;
@@ -41,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
@@ -60,6 +62,7 @@ class UserServiceTest {
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private ProfileImageStorage profileImageStorage;
     @Mock private SlackNotifier slackNotifier;
+    @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
 
     @InjectMocks
     private UserService userService;
@@ -166,7 +169,7 @@ class UserServiceTest {
         }
 
         @Test
-        @DisplayName("비밀번호를 암호화해 USER 권한으로 저장하고, 계좌 생성 이벤트와 Slack 알림을 보낸다")
+        @DisplayName("비밀번호를 암호화해 USER 권한으로 저장하고, 계좌 생성 이벤트를 outbox 에 기록한 뒤 Slack 알림을 보낸다")
         void signUp() {
             givenAvailable();
 
@@ -180,7 +183,11 @@ class UserServiceTest {
             assertThat(saved.getPassword()).isEqualTo("encoded-pw");
             assertThat(saved.getRole()).isEqualTo(Role.USER);
 
-            verify(userCreatedEventPublisher).publishUserCreatedEvent(UserCreatedEvent.of(USERNAME));
+            // 스트림에 바로 발행하지 않고 같은 트랜잭션에 outbox 로 기록 (발행은 UserEventOutboxPublisher 가 재시도)
+            verify(userEventOutboxRepository).save(argThat((UserEventOutboxEntity e) ->
+                    e.getUsername().equals(USERNAME) && e.getEventType().equals(UserEventOutboxEntity.USER_CREATED)
+                            && !e.isPublished()));
+            verifyNoInteractions(userCreatedEventPublisher);
             verify(slackNotifier).notifySignUp(USERNAME, "닉네임", null);
             assertThat(dto.username()).isEqualTo(USERNAME);
         }
@@ -194,7 +201,7 @@ class UserServiceTest {
 
             assertThatCode(() -> userService.signUp(request)).doesNotThrowAnyException();
 
-            verify(userCreatedEventPublisher).publishUserCreatedEvent(UserCreatedEvent.of(USERNAME));
+            verify(userEventOutboxRepository).save(any(UserEventOutboxEntity.class));
         }
 
         @Test
@@ -206,7 +213,7 @@ class UserServiceTest {
                     .isInstanceOf(UserAlreadyExistsException.class);
 
             verify(userRepository, never()).save(any());
-            verifyNoInteractions(userCreatedEventPublisher, slackNotifier);
+            verifyNoInteractions(userCreatedEventPublisher, slackNotifier, userEventOutboxRepository);
         }
 
         @Test
@@ -219,7 +226,7 @@ class UserServiceTest {
                     .isInstanceOf(NicknameAlreadyExistsException.class);
 
             verify(userRepository, never()).save(any());
-            verifyNoInteractions(userCreatedEventPublisher, slackNotifier);
+            verifyNoInteractions(userCreatedEventPublisher, slackNotifier, userEventOutboxRepository);
         }
     }
 

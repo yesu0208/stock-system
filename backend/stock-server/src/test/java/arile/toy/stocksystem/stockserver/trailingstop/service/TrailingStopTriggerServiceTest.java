@@ -10,7 +10,7 @@ import arile.toy.stocksystem.stockserver.trailingstop.entity.TrailingStopEntity;
 import arile.toy.stocksystem.stockserver.trailingstop.event.publisher.TrailingStopResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.trailingstop.registry.TrailingStopBookRegistry;
 import arile.toy.stocksystem.stockserver.trailingstop.repository.StockServerTrailingStopResponseRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -45,7 +45,7 @@ class TrailingStopTriggerServiceTest {
     @Mock private StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
     @Mock private OrderService orderService;
     @Mock private TrailingStopResponseEventPublisher trailingStopResponseEventPublisher;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 차액·보상 환불은 outbox 기록
     @Mock private TrailingStopTrailPersister trailingStopTrailPersister;
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
@@ -144,12 +144,11 @@ class TrailingStopTriggerServiceTest {
             TrailingStopDto dto = dto(TrailingStopType.BUY, 68_000, 70_100, 72_100);
             givenBook(dto);
             givenTriggerResult(TrailingStopStatus.ACTIVE);
-            given(accountApiClient.refundReservedCash(USERNAME, 20_003L)).willReturn(true);
 
             sut.getExternalTickMessageAndTrail(tick(70_100));
 
             then(trailingStopBookRegistry).should().remove(STOCK_CODE, 1L);
-            then(accountApiClient).should().refundReservedCash(USERNAME, 20_003L);
+            then(accountCommandRecorder).should().recordRefundCash("trailing:1:trigger-diff", USERNAME, 20_003L);
             then(orderService).should().registerOrder(any(), eq(true));
             then(stockServerTrailingStopResponseRepository).should().delete(USERNAME, 1L);
             then(trailingStopResponseEventPublisher).should().publishTrigger(USERNAME);
@@ -163,16 +162,17 @@ class TrailingStopTriggerServiceTest {
 
             sut.getExternalTickMessageAndTrail(tick(72_100));
 
-            then(accountApiClient).should(never()).refundReservedCash(anyString(), anyLong());
+            then(accountCommandRecorder).should(never()).recordRefundCash(anyString(), anyString(), anyLong());
             then(orderService).should().registerOrder(any(), eq(true));
         }
 
-        @DisplayName("차액 환불이 실패해도 주문은 등록한다")
+        @DisplayName("차액 환불 기록이 실패해도(DB 장애) 주문은 등록한다")
         @Test
         void givenDifferenceRefundFails_whenTriggered_thenStillOrders() {
             givenBook(dto(TrailingStopType.BUY, 68_000, 70_100, 72_100));
             givenTriggerResult(TrailingStopStatus.ACTIVE);
-            given(accountApiClient.refundReservedCash(USERNAME, 20_003L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed"))
+                    .given(accountCommandRecorder).recordRefundCash("trailing:1:trigger-diff", USERNAME, 20_003L);
 
             sut.getExternalTickMessageAndTrail(tick(70_100));
 
@@ -187,7 +187,7 @@ class TrailingStopTriggerServiceTest {
 
             sut.getExternalTickMessageAndTrail(tick(69_800));
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(orderService).should().registerOrder(any(), eq(true));
         }
 
@@ -200,7 +200,7 @@ class TrailingStopTriggerServiceTest {
             sut.getExternalTickMessageAndTrail(tick(67_000));
 
             then(orderService).shouldHaveNoInteractions();
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("발동 상태 변경이 실패하면 북에 다시 등록하고 주문하지 않는다")
@@ -223,13 +223,11 @@ class TrailingStopTriggerServiceTest {
             TrailingStopDto dto = dto(TrailingStopType.BUY, 68_000, 70_100, 72_100);
             givenBook(dto);
             givenTriggerResult(TrailingStopStatus.ACTIVE);
-            given(accountApiClient.refundReservedCash(USERNAME, 20_003L)).willReturn(true);
-            given(accountApiClient.refundReservedCash(USERNAME, 701_105L)).willReturn(true);
             willThrow(new IllegalStateException("order error")).given(orderService).registerOrder(any(), eq(true));
 
             sut.getExternalTickMessageAndTrail(tick(70_100));
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, 701_105L);
+            then(accountCommandRecorder).should().recordRefundCash("trailing:1:trigger-refund", USERNAME, 701_105L);
             then(stockServerTrailingStopResponseRepository).should().delete(USERNAME, 1L);
             then(trailingStopResponseEventPublisher).should().publishTriggerFailure(dto, TrailingStopResultCode.INTERNAL_ERROR);
             then(trailingStopResponseEventPublisher).should(never()).publishTrigger(anyString());
@@ -243,14 +241,12 @@ class TrailingStopTriggerServiceTest {
             givenBook(spot, leverage);
             given(trailingStopService.updateTrailingStopStatusByTrigger(anyLong()))
                     .willReturn(new UpdateTrailingStopStatusResult(null, TrailingStopStatus.ACTIVE));
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-            given(accountApiClient.refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
             willThrow(new IllegalStateException("order error")).given(orderService).registerOrder(any(), eq(true));
 
             sut.getExternalTickMessageAndTrail(tick(67_000));
 
-            then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
-            then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
+            then(accountCommandRecorder).should().recordRefundStock("trailing:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            then(accountCommandRecorder).should().recordRefundStock("trailing:2:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
             then(trailingStopResponseEventPublisher).should(times(2)).publishTriggerFailure(any(), eq(TrailingStopResultCode.INTERNAL_ERROR));
         }
 
@@ -260,7 +256,6 @@ class TrailingStopTriggerServiceTest {
             TrailingStopDto dto = dto(TrailingStopType.SELL, 70_000, 67_900, 67_900);
             givenBook(dto);
             givenTriggerResult(TrailingStopStatus.ACTIVE);
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
             willThrow(new IllegalStateException("order error")).given(orderService).registerOrder(any(), eq(true));
             willThrow(new IllegalStateException("redis down"))
                     .given(stockServerTrailingStopResponseRepository).delete(USERNAME, 1L);
@@ -270,18 +265,19 @@ class TrailingStopTriggerServiceTest {
             then(trailingStopResponseEventPublisher).should().publishTriggerFailure(dto, TrailingStopResultCode.INTERNAL_ERROR);
         }
 
-        @DisplayName("보상 환불까지 실패해도 응답 삭제·실패 이벤트 발행은 계속한다 (수동 조치 필요 로그)")
+        @DisplayName("보상 환불 기록까지 실패해도 응답 삭제·실패 이벤트 발행은 계속한다 (수동 조치 필요 로그)")
         @Test
         void givenCompensationRefundFails_whenTriggered_thenStillPublishesFailure() {
             TrailingStopDto dto = dto(TrailingStopType.SELL, 70_000, 67_900, 67_900);
             givenBook(dto);
             givenTriggerResult(TrailingStopStatus.ACTIVE);
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 10)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed"))
+                    .given(accountCommandRecorder).recordRefundStock("trailing:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
             willThrow(new IllegalStateException("order error")).given(orderService).registerOrder(any(), eq(true));
 
             sut.getExternalTickMessageAndTrail(tick(67_000));
 
-            then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
+            then(accountCommandRecorder).should().recordRefundStock("trailing:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
             then(stockServerTrailingStopResponseRepository).should().delete(USERNAME, 1L);
             then(trailingStopResponseEventPublisher).should()
                     .publishTriggerFailure(dto, TrailingStopResultCode.INTERNAL_ERROR);
@@ -297,7 +293,7 @@ class TrailingStopTriggerServiceTest {
 
             sut.getExternalTickMessageAndTrail(tick(67_000));
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(trailingStopResponseEventPublisher).should().publishTrigger(USERNAME);
             then(trailingStopResponseEventPublisher).should(never()).publishTriggerFailure(any(), any());
         }

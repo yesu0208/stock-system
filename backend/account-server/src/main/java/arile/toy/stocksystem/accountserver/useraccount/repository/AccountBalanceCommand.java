@@ -18,4 +18,38 @@ public interface AccountBalanceCommand {
      * reserveCash와 달리 잔액 검증 후 실패 반환하는 방식이 아니다.
      */
     boolean debitAvailableCash(String username, long amount);
+
+    /**
+     * 같은 작업은 한 번만 반영하는 버전.
+     * DB 트랜잭션 안에서 실행되는 Redis 반영(체결·이자·청산)은 DB 커밋이 실패해 재시도되면 두 번 반영될 수 있으므로,
+     * 반영 표시 키(appliedKey, {@link arile.toy.stocksystem.accountserver.trade.AppliedTradeKey})를 함께 넘긴다.
+     * 이미 반영된 키면 아무것도 하지 않고 true 를 반환한다.
+     */
+    boolean settleLeverageBuy(String username, long reservedDecrease, long availableIncrease, String appliedKey);
+
+    /** {@link #creditAvailableCash(String, long)} 의 한 번만 반영 버전 */
+    boolean creditAvailableCash(String username, long amount, String appliedKey);
+
+    /** {@link #debitAvailableCash(String, long)} 의 한 번만 반영 버전 */
+    boolean debitAvailableCash(String username, long amount, String appliedKey);
+
+    // ---------------------------------------------------------------- requestId 멱등 버전
+    // requestId 가 null 이면 멱등 처리 없이 바로 실행
+
+    boolean reserveCash(String username, long amount, String requestId);
+    boolean refundReservedCash(String username, long amount, String requestId);
+    boolean reserveStock(String username, String stockCode, int quantity, String requestId);
+    boolean refundReservedStock(String username, String stockCode, int quantity, String requestId);
+
+    /** 같은 requestId 로 이미 처리한 결과 (없으면 null) */
+    Boolean findRequestResult(String requestId);
+
+    /**
+     * 결과를 모르는 현금 예약 무효화: 예약됐으면 되돌리고, 아직 처리 전이면 나중에 도착해도 실패하도록 고정.
+     * @return 처리 완료(되돌림·이미 무효화·예약 없음 모두 true)
+     */
+    boolean voidCashReservation(String username, long amount, String requestId);
+
+    /** 결과를 모르는 수량 예약 무효화 */
+    boolean voidStockReservation(String username, String stockCode, int quantity, String requestId);
 }

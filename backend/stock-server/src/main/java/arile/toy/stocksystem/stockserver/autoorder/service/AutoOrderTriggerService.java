@@ -8,7 +8,7 @@ import arile.toy.stocksystem.stockserver.lock.AutoStockLockRegistry;
 import arile.toy.stocksystem.stockserver.order.event.StockServerOrderRequestEvent;
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
 import arile.toy.stocksystem.stockserver.order.service.ReserveAmountCalculator;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,7 +26,7 @@ public class AutoOrderTriggerService {
     private final StockServerAutoOrderResponseRepository stockServerAutoOrderResponseRepository;
     private final OrderService orderService;
     private final AutoOrderResponseEventPublisher autoOrderResponseEventPublisher;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 보상 환불은 outbox 로
     private final ReserveAmountCalculator reserveAmountCalculator;
 
     public void getExternalTickMessageAndTrigger(TradePriceTickMessage tradePriceTickMessage) {
@@ -121,24 +121,22 @@ public class AutoOrderTriggerService {
 
     private void compensateFailedTrigger(AutoOrderDto autoOrderDto) {
 
-        boolean refunded;
+        // HTTP 환불 대신 outbox 기록 → 전송이 실패해도 outbox 전송기가 재시도한다 (바로 HTTP 로 보내면 실패 시 돈이 묶인다)
+        String requestId = "auto:" + autoOrderDto.autoOrderId() + ":trigger-refund";
 
-        if (autoOrderDto.autoOrderType() == AutoOrderType.BUY) {
-            long orderAmount = (long) autoOrderDto.orderPrice() * autoOrderDto.orderQuantity();
-            long refundAmount = reserveAmountCalculator.calculateReserveAmount(autoOrderDto.leverageRatio(), orderAmount);
-            refunded = accountApiClient.refundReservedCash(autoOrderDto.username(), refundAmount);
-        } else {
-            refunded = autoOrderDto.leverageRatio().isSpot()
-                    ? accountApiClient.refundReservedStock(autoOrderDto.username(), autoOrderDto.stockCode(), autoOrderDto.orderQuantity())
-                    : accountApiClient.refundReservedLeverageStock(autoOrderDto.username(), autoOrderDto.stockCode(),
-                    autoOrderDto.leverageRatio().name(), autoOrderDto.orderQuantity());
-        }
-
-        if (!refunded) {
-            log.error("CRITICAL: Auto order trigger compensation refund FAILED. " +
-                            "Manual intervention required. autoOrderId={}, username={}, stockCode={}, type={}",
-                    autoOrderDto.autoOrderId(), autoOrderDto.username(),
-                    autoOrderDto.stockCode(), autoOrderDto.autoOrderType());
+        try {
+            if (autoOrderDto.autoOrderType() == AutoOrderType.BUY) {
+                long orderAmount = (long) autoOrderDto.orderPrice() * autoOrderDto.orderQuantity();
+                long refundAmount = reserveAmountCalculator.calculateReserveAmount(autoOrderDto.leverageRatio(), orderAmount);
+                accountCommandRecorder.recordRefundCash(requestId, autoOrderDto.username(), refundAmount);
+            } else {
+                accountCommandRecorder.recordRefundStock(requestId, autoOrderDto.username(), autoOrderDto.stockCode(),
+                        autoOrderDto.leverageRatio(), autoOrderDto.orderQuantity());
+            }
+        } catch (Exception e) {
+            // 기록 실패 = DB 장애. 예약분은 장 마감 정산이 풀어 주지만 수동 확인이 필요하므로 요청 ID 를 남김
+            log.error("CRITICAL: auto order trigger refund record failed. requestId={}, autoOrderId={}, username={}",
+                    requestId, autoOrderDto.autoOrderId(), autoOrderDto.username(), e);
         }
 
         try {

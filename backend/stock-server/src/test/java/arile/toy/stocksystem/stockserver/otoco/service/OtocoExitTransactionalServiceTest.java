@@ -11,6 +11,7 @@ import arile.toy.stocksystem.stockserver.otoco.entity.OtocoEntity;
 import arile.toy.stocksystem.stockserver.otoco.event.publisher.OtocoResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
+import arile.toy.stocksystem.stockserver.otoco.exception.OtocoExitRetryException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +20,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
+import java.time.ZoneOffset;
+import java.time.Instant;
+import java.time.Clock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,11 +90,13 @@ class OtocoExitTransactionalServiceTest {
         then(otocoResponseEventPublisher).should().publishExitTriggered(any(), eq(OtocoLeg.STOP_LOSS));
     }
 
-    @DisplayName("주식 예약 실패로 주문이 등록되지 않으면 CANCELED로 저장하고 청산 실패를 발행한다")
+    // 재시도 시간(30초)이 지나도 예약이 안 될 때만 CANCELED
+    @DisplayName("주식 예약 실패가 재시도 시간 뒤에도 계속되면 CANCELED로 저장하고 청산 실패를 발행한다")
     @Test
     void givenOrderNull_whenTriggering_thenCancels() {
         OtocoEntity entity = givenEntity(OtocoStatus.WAITING_EXIT);
         willThrow(new IllegalStateException("redis down")).given(stockServerOtocoResponseRepository).delete("user", 1L);
+        failOnceWithinRetryWindow(OtocoLeg.TAKE_PROFIT);
 
         sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT);
 
@@ -125,10 +131,11 @@ class OtocoExitTransactionalServiceTest {
         then(otocoResponseEventPublisher).shouldHaveNoInteractions();
     }
 
-    @DisplayName("주문이 등록되지 않으면 응답을 삭제하고 CANCELED로 저장한 뒤 청산 실패를 발행한다")
+    @DisplayName("주문이 끝내 등록되지 않으면 응답을 삭제하고 CANCELED로 저장한 뒤 청산 실패를 발행한다")
     @Test
     void givenOrderNull_whenTriggering_thenDeletesResponseAndCancels() {
         OtocoEntity entity = givenEntity(OtocoStatus.WAITING_EXIT);
+        failOnceWithinRetryWindow(OtocoLeg.STOP_LOSS);
 
         sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.STOP_LOSS);
 
@@ -137,6 +144,64 @@ class OtocoExitTransactionalServiceTest {
         then(stockServerOtocoResponseRepository).should().delete("user", 1L);
         then(otocoResponseEventPublisher).should().publishExitFailed(any(), eq(OtocoResultCode.INTERNAL_ERROR));
         then(otocoResponseEventPublisher).should(never()).publishExitTriggered(any(), any());
+    }
+
+    // ===== 청산 예약 재시도 =====
+
+    @DisplayName("진입 체결 반영 전이라 예약이 실패하면 WAITING_EXIT 로 두고 재시도 예외를 던진다")
+    @Test
+    void givenReservationNotReady_whenTriggering_thenKeepsWaitingAndRetries() {
+        OtocoEntity entity = givenEntity(OtocoStatus.WAITING_EXIT);
+        sut.clock = Clock.fixed(T0, ZoneOffset.UTC);
+
+        assertThatThrownBy(() -> sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT))
+                .isInstanceOf(OtocoExitRetryException.class);
+
+        assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.WAITING_EXIT);
+        then(otocoResponseEventPublisher).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("직전 시도 뒤 1초가 안 지났으면 예약 요청을 다시 보내지 않는다")
+    @Test
+    void givenWithinRetryInterval_whenTriggering_thenSkipsReservation() {
+        givenEntity(OtocoStatus.WAITING_EXIT);
+        sut.clock = Clock.fixed(T0, ZoneOffset.UTC);
+        assertThatThrownBy(() -> sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT))
+                .isInstanceOf(OtocoExitRetryException.class);
+
+        sut.clock = Clock.fixed(T0.plusMillis(500), ZoneOffset.UTC);
+        assertThatThrownBy(() -> sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT))
+                .isInstanceOf(OtocoExitRetryException.class);
+
+        then(orderService).should(times(1)).registerOrder(any(), eq(false));
+    }
+
+    @DisplayName("재시도 중 예약이 되면 정상적으로 청산 주문을 낸다")
+    @Test
+    void givenReservationBecomesReady_whenRetrying_thenCompletes() {
+        OtocoEntity entity = givenEntity(OtocoStatus.WAITING_EXIT);
+        sut.clock = Clock.fixed(T0, ZoneOffset.UTC);
+        assertThatThrownBy(() -> sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT))
+                .isInstanceOf(OtocoExitRetryException.class);
+
+        OrderEntity exitOrder = org.mockito.Mockito.mock(OrderEntity.class);
+        given(orderService.registerOrder(any(), eq(false))).willReturn(exitOrder);
+        sut.clock = Clock.fixed(T0.plusSeconds(2), ZoneOffset.UTC);
+
+        sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT);
+
+        assertThat(entity.getOtocoStatus()).isNotEqualTo(OtocoStatus.CANCELED);
+        then(otocoResponseEventPublisher).should().publishExitTriggered(any(), eq(OtocoLeg.TAKE_PROFIT));
+    }
+
+    private static final Instant T0 = Instant.parse("2026-12-24T01:00:00Z");
+
+    /** 재시도 시간 안의 첫 실패(재시도 예외) 뒤, 30초가 넘게 지난 시점으로 시계를 옮김 */
+    private void failOnceWithinRetryWindow(OtocoLeg leg) {
+        sut.clock = Clock.fixed(T0, ZoneOffset.UTC);
+        assertThatThrownBy(() -> sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), leg))
+                .isInstanceOf(OtocoExitRetryException.class);
+        sut.clock = Clock.fixed(T0.plusSeconds(31), ZoneOffset.UTC);
     }
 
     private OtocoEntity givenEntity(OtocoStatus status) {

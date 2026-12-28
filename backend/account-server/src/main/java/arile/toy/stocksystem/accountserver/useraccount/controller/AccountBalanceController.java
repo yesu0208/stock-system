@@ -24,11 +24,18 @@ public class AccountBalanceController {
             @PathVariable String username,
             @RequestBody ReserveCashRequest request
     ) {
+        // 같은 requestId 로 이미 처리했으면 그 결과를 그대로 (재시도 응답)
+        Boolean previous = accountBalanceCommand.findRequestResult(request.requestId());
+        if (previous != null) {
+            return BalanceCommandResponse.of(previous);
+        }
+
         if (!accountStatusGuard.allowBuy(username)) {
             return BalanceCommandResponse.of(false);
         }
 
-        boolean success = accountBalanceCommand.reserveCash(username, request.amount());
+        // requestId 를 넘겨 같은 요청은 한 번만 예약
+        boolean success = accountBalanceCommand.reserveCash(username, request.amount(), request.requestId());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -38,7 +45,8 @@ public class AccountBalanceController {
             @PathVariable String username,
             @RequestBody ReserveCashRequest request
     ) {
-        boolean success = accountBalanceCommand.refundReservedCash(username, request.amount());
+        // requestId 를 넘겨 같은 환불은 한 번만
+        boolean success = accountBalanceCommand.refundReservedCash(username, request.amount(), request.requestId());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -48,12 +56,17 @@ public class AccountBalanceController {
             @PathVariable String username,
             @RequestBody ReserveStockRequest request
     ) {
+        Boolean previous = accountBalanceCommand.findRequestResult(request.requestId());
+        if (previous != null) {
+            return BalanceCommandResponse.of(previous);
+        }
+
         if (!accountStatusGuard.allowSell(username)) {
             return BalanceCommandResponse.of(false);
         }
 
         boolean success = accountBalanceCommand.reserveStock(
-                username, request.stockCode(), request.quantity());
+                username, request.stockCode(), request.quantity(), request.requestId());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -64,7 +77,7 @@ public class AccountBalanceController {
             @RequestBody RefundStockRequest request
     ) {
         boolean success = accountBalanceCommand.refundReservedStock(
-                username, request.stockCode(), request.quantity());
+                username, request.stockCode(), request.quantity(), request.requestId());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -74,12 +87,19 @@ public class AccountBalanceController {
             @PathVariable String username,
             @RequestBody ReserveLeverageStockRequest request
     ) {
+        // 같은 requestId 로 이미 처리했으면 그 결과를 그대로 (현금·현물과 같은 순서)
+        Boolean previous = leveragePositionApplyService.findRequestResult(request.requestId());
+        if (previous != null) {
+            return BalanceCommandResponse.of(previous);
+        }
+
         if (!accountStatusGuard.allowSell(username)) {
             return BalanceCommandResponse.of(false);
         }
 
         boolean success = leveragePositionApplyService.reserveLeverageStock(
-                username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantity());
+                username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantity(),
+                request.requestId());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -90,7 +110,30 @@ public class AccountBalanceController {
             @RequestBody ReserveLeverageStockRequest request
     ) {
         boolean success = leveragePositionApplyService.refundReservedLeverageStock(
-                username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantity());
+                username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantity(),
+                request.requestId());
+        publishIfSuccess(username, success);
+        return BalanceCommandResponse.of(success);
+    }
+
+    /**
+     * 결과를 모르는 예약 무효화.
+     * stock-server 가 예약 요청의 응답을 끝내 받지 못했을 때 outbox 로 보낸다.
+     * 예약됐으면 되돌리고, 아직 처리 전이면 그 requestId 의 예약이 나중에 도착해도 실패하도록 고정한다.
+     */
+    @PostMapping("/{username}/void-reservation")
+    public BalanceCommandResponse voidReservation(
+            @PathVariable String username,
+            @RequestBody VoidReservationRequest request
+    ) {
+        boolean success = switch (request.type()) {
+            case CASH -> accountBalanceCommand.voidCashReservation(username, request.amountOrZero(), request.requestId());
+            case STOCK -> accountBalanceCommand.voidStockReservation(
+                    username, request.stockCode(), request.quantityOrZero(), request.requestId());
+            case LEVERAGE_STOCK -> leveragePositionApplyService.voidLeverageStockReservation(
+                    username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantityOrZero(),
+                    request.requestId());
+        };
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
