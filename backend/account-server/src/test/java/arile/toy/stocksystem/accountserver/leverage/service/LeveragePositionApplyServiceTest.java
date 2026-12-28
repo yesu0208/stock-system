@@ -558,6 +558,53 @@ class LeveragePositionApplyServiceTest {
             verifyNoInteractions(redisSyncer);
         }
 
+        @Test
+        @DisplayName("마지막 정산 이전에 잡힌 예약의 환불은 수량을 건드리지 않고 처리 완료로 기록한다")
+        void staleRefund_isIgnored() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);   // 오늘 새 매도 주문이 4주 예약
+            givenPosition(position);
+            given(processedRequestRepository.findById("refund-old")).willReturn(Optional.empty());
+            given(userAccountRedisRepository.getSettledAt(USERNAME)).willReturn(2_000L);
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, 4, "refund-old", 1_000L)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            verify(processedRequestRepository).save(argThatRequest("refund-old"));
+            verifyNoInteractions(redisSyncer);
+        }
+
+        @Test
+        @DisplayName("정산 이후 예약의 환불은 그대로 되돌린다")
+        void freshRefund_isApplied() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+            given(processedRequestRepository.findById("refund-new")).willReturn(Optional.empty());
+            given(userAccountRedisRepository.getSettledAt(USERNAME)).willReturn(2_000L);
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, 4, "refund-new", 3_000L)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(10);
+        }
+
+        @Test
+        @DisplayName("정산 이전 예약의 무효화는 수량은 그대로 두고 재사용만 막는다")
+        void staleVoid_marksOnly() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+            ProcessedRequestEntity previous = ProcessedRequestEntity.of(REQUEST_ID, true);
+            given(processedRequestRepository.existsById(REQUEST_ID + ":void")).willReturn(false);
+            given(processedRequestRepository.findById(REQUEST_ID)).willReturn(Optional.of(previous));
+            given(userAccountRedisRepository.getSettledAt(USERNAME)).willReturn(2_000L);
+
+            assertThat(service.voidLeverageStockReservation(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID, 1_000L)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            assertThat(previous.isResult()).isFalse();
+        }
+
         private ProcessedRequestEntity argThatRequest(String requestId) {
             return org.mockito.ArgumentMatchers.argThat(e -> e != null && requestId.equals(e.getRequestId()));
         }

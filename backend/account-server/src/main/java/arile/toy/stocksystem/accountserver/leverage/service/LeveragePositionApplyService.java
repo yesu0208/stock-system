@@ -241,6 +241,16 @@ public class LeveragePositionApplyService {
     @Transactional
     public boolean refundReservedLeverageStock(String username, String stockCode, LeverageRatio leverageRatio, int quantity,
                                                String requestId) {
+        return refundReservedLeverageStock(username, stockCode, leverageRatio, quantity, requestId, null);
+    }
+
+    /**
+     * 예약 시각(reservedAtMillis)이 마지막 정산 이전이면 정산이 이미 매도 가능 수량을 되돌렸으므로
+     * 수량은 건드리지 않고 처리 완료로 기록 (오늘 새로 잡힌 매도 예약이 풀리지 않게)
+     */
+    @Transactional
+    public boolean refundReservedLeverageStock(String username, String stockCode, LeverageRatio leverageRatio, int quantity,
+                                               String requestId, Long reservedAtMillis) {
         if (requestId == null) {
             return refundReservedLeverageStock(username, stockCode, leverageRatio, quantity);
         }
@@ -254,7 +264,7 @@ public class LeveragePositionApplyService {
             return previous.get().isResult();
         }
 
-        boolean result = refundLocked(position, quantity);
+        boolean result = isReservedBeforeSettlement(username, reservedAtMillis) || refundLocked(position, quantity);
         processedRequestRepository.save(ProcessedRequestEntity.of(requestId, result));
         return result;
     }
@@ -266,6 +276,12 @@ public class LeveragePositionApplyService {
     @Transactional
     public boolean voidLeverageStockReservation(String username, String stockCode, LeverageRatio leverageRatio, int quantity,
                                                 String requestId) {
+        return voidLeverageStockReservation(username, stockCode, leverageRatio, quantity, requestId, null);
+    }
+
+    @Transactional
+    public boolean voidLeverageStockReservation(String username, String stockCode, LeverageRatio leverageRatio, int quantity,
+                                                String requestId, Long reservedAtMillis) {
 
         LeveragePositionEntity position = leveragePositionRepository
                 .findByUsernameAndStockCodeAndLeverageRatioForUpdate(username, stockCode, leverageRatio)
@@ -280,11 +296,28 @@ public class LeveragePositionApplyService {
         if (previous.isEmpty()) {
             processedRequestRepository.save(ProcessedRequestEntity.of(requestId, false));
         } else if (previous.get().isResult()) {
-            refundLocked(position, quantity);
+            // 정산 이전 예약이면 정산이 이미 되돌렸으므로 수량은 그대로
+            if (!isReservedBeforeSettlement(username, reservedAtMillis)) {
+                refundLocked(position, quantity);
+            }
             previous.get().markVoided();   // 같은 requestId 로 다시 예약을 요청해도 실패하도록
         }
 
         processedRequestRepository.save(ProcessedRequestEntity.of(voidKey, true));
+        return true;
+    }
+
+    /** 예약 시각이 계좌의 마지막 정산 시각 이하인지 (현금·현물 Lua 와 같은 규칙) */
+    private boolean isReservedBeforeSettlement(String username, Long reservedAtMillis) {
+        if (reservedAtMillis == null) {
+            return false;
+        }
+        Long settledAt = userAccountRedisRepository.getSettledAt(username);
+        if (settledAt == null || reservedAtMillis > settledAt) {
+            return false;
+        }
+        log.info("Leverage refund for a reservation before settlement ignored. username={}, reservedAt={}, settledAt={}",
+                username, reservedAtMillis, settledAt);
         return true;
     }
 
