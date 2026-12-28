@@ -441,22 +441,23 @@ class TradeMatchingServiceTest {
         orderQueueRegistry.orderEnqueue(order);
     }
 
+    // 체결 결과에 '체결 후 남은 수량'(DB 기준)을 담음 → 여기서는 주문의 남은 수량 - 체결 수량
     private void givenSellExecutes(Long orderId, int price, int quantity) {
         given(tradeExecutionService.executeSellTrade(
                 argThat(o -> o != null && o.orderId().equals(orderId)), eq(price), eq(quantity)))
-                .willReturn(result(orderId, TradeType.SELL, price, quantity));
+                .willAnswer(inv -> result(inv.getArgument(0), TradeType.SELL, price, quantity));
     }
 
     private void givenBuyExecutes(Long orderId, int price, int quantity) {
         given(tradeExecutionService.executeBuyTrade(
                 argThat(o -> o != null && o.orderId().equals(orderId)), eq(price), eq(quantity)))
-                .willReturn(result(orderId, TradeType.BUY, price, quantity));
+                .willAnswer(inv -> result(inv.getArgument(0), TradeType.BUY, price, quantity));
     }
 
-    private TradeResult result(Long orderId, TradeType type, int price, int quantity) {
-        TradeEntity entity = TradeEntity.of(orderId, "user", STOCK_CODE, type, price, quantity,
+    private TradeResult result(OrderDto order, TradeType type, int price, int quantity) {
+        TradeEntity entity = TradeEntity.of(order.orderId(), "user", STOCK_CODE, type, price, quantity,
                 LeverageRatio.SPOT, OrderOrigin.MANUAL, null);
-        return TradeResult.of(entity);
+        return TradeResult.of(entity, order.remainingQuantity() - quantity);
     }
 
     private OrderDto order(Long orderId, OrderType type, int price, int remaining, Instant time) {

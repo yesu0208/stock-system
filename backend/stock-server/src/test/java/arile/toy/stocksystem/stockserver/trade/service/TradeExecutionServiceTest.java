@@ -51,9 +51,10 @@ class TradeExecutionServiceTest {
     void givenOrderNotFound_whenExecuting_thenThrows() {
         given(orderRepository.findByIdForUpdate(ORDER_ID)).willReturn(Optional.empty());
 
+        // 큐에만 있고 DB 에 없는 '유령 주문'을 매칭 루프가 구분해 버릴 수 있도록 전용 예외
         assertThatThrownBy(() -> sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 10), 70_000, 4))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Order not found.");
+                .isInstanceOf(arile.toy.stocksystem.stockserver.exception.OrderNotFoundException.class)
+                .hasMessage("Order not found. orderId=" + ORDER_ID);
 
         then(tradeRepository).shouldHaveNoInteractions();
     }
@@ -82,11 +83,14 @@ class TradeExecutionServiceTest {
         givenOrder(entity);
         givenTradeSaved();
 
-        // When
-        TradeResult result = sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 10), 70_000, 4);
+        // When: OTOCO 연동 알림은 OTOCO 진입 주문에만 → OTOCO_ENTRY 주문으로 확인
+        TradeResult result = sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 10, OrderOrigin.OTOCO_ENTRY), 70_000, 4);
 
         // Then
         assertThat(result.tradeEntity().getTradeId()).isEqualTo(TRADE_ID);
+        // 체결 후 남은 수량은 잠근 DB 엔티티 기준
+        assertThat(result.remainingQuantity()).isEqualTo(6);
+        assertThat(result.executedQuantity()).isEqualTo(4);
 
         ArgumentCaptor<TradeEntity> tradeCaptor = ArgumentCaptor.forClass(TradeEntity.class);
         then(tradeRepository).should().save(tradeCaptor.capture());
@@ -121,7 +125,7 @@ class TradeExecutionServiceTest {
         givenOrder(entity);
         givenTradeSaved();
 
-        sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 6), 70_000, 6);
+        sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 6, OrderOrigin.OTOCO_ENTRY), 70_000, 6);
 
         assertThat(entity.getOrderStatus()).isEqualTo(OrderStatus.FILLED);
         assertThat(entity.getRemainingQuantity()).isZero();
@@ -129,6 +133,32 @@ class TradeExecutionServiceTest {
         then(otocoOrderLifecycleListener).should().onOrderFilled(ORDER_ID);
         then(otocoOrderLifecycleListener).should(never()).onOrderPartiallyFilled(anyLong(), anyInt());
         assertThat(capturedOutboxEvent().reservedFeeConsumed()).isEqualTo(63L);
+    }
+
+    @DisplayName("OTOCO 진입 주문이 아니면 OTOCO 연동 알림(=주문마다 OTOCO 조회)을 하지 않는다")
+    @Test
+    void givenManualOrder_whenExecuting_thenSkipsOtocoListener() {
+        OrderEntity entity = entity(OrderType.BUY, LeverageRatio.SPOT, OrderStatus.OPEN, 10, 105L, null);
+        givenOrder(entity);
+        givenTradeSaved();
+
+        sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 10), 70_000, 10);
+
+        then(otocoOrderLifecycleListener).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("메모리 DTO 잔량이 DB 잔량보다 크면 DB 잔량까지만 체결한다 (초과 체결 방지)")
+    @Test
+    void givenStaleDto_whenExecuting_thenCapsByDbRemaining() {
+        OrderEntity entity = entity(OrderType.BUY, LeverageRatio.SPOT, OrderStatus.PARTIAL, 3, 32L, null);
+        givenOrder(entity);
+        givenTradeSaved();
+
+        TradeResult result = sut.executeBuyTrade(dto(OrderType.BUY, LeverageRatio.SPOT, 10), 70_000, 5);
+
+        assertThat(result.executedQuantity()).isEqualTo(3);
+        assertThat(result.remainingQuantity()).isZero();
+        assertThat(entity.getOrderStatus()).isEqualTo(OrderStatus.FILLED);
     }
 
     @DisplayName("레버리지 매수: 수수료와 함께 개시증거금도 비율대로 소진한다")
@@ -209,8 +239,12 @@ class TradeExecutionServiceTest {
     }
 
     private OrderDto dto(OrderType type, LeverageRatio ratio, int remaining) {
+        return dto(type, ratio, remaining, OrderOrigin.MANUAL);
+    }
+
+    private OrderDto dto(OrderType type, LeverageRatio ratio, int remaining, OrderOrigin origin) {
         return new OrderDto(ORDER_ID, USERNAME, STOCK_CODE, type, ratio,
                 70_000, 10, remaining, OrderStatus.OPEN, Instant.parse("2026-09-25T00:00:00Z"),
-                OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null);
+                OrderExecutionType.LIMIT, origin, null);
     }
 }
