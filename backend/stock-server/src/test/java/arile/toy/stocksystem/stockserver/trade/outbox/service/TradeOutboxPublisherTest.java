@@ -39,13 +39,15 @@ class TradeOutboxPublisherTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(sut, "streamKey", STREAM_KEY);
+        // 그룹별로 자기 그룹의 outbox 만 잠가 발행 (A·B 가 같은 행을 두고 경쟁하지 않게)
+        ReflectionTestUtils.setField(sut, "serverGroup", "A");
         lenient().doReturn(streamOps).when(streamRedisTemplate).opsForStream();
     }
 
     @DisplayName("대기 중인 outbox가 없으면 발행·저장을 하지 않는다")
     @Test
     void givenNoPending_whenPublishing_thenDoesNothing() {
-        given(tradeOutboxRepository.findTop100ByStatusOrderByOutboxIdAsc(OutboxStatus.PENDING))
+        given(tradeOutboxRepository.lockPendingForGroup("A"))
                 .willReturn(List.of());
 
         sut.publishPending();
@@ -62,7 +64,7 @@ class TradeOutboxPublisherTest {
         TradeOutboxEntity first = outbox(1L, "{\"tradeId\":100}");
         TradeOutboxEntity second = outbox(2L, "{\"tradeId\":101}");
         List<TradeOutboxEntity> pending = List.of(first, second);
-        given(tradeOutboxRepository.findTop100ByStatusOrderByOutboxIdAsc(OutboxStatus.PENDING)).willReturn(pending);
+        given(tradeOutboxRepository.lockPendingForGroup("A")).willReturn(pending);
         given(streamOps.add(any(MapRecord.class))).willReturn(RecordId.of("1-0"));
 
         // When
@@ -94,7 +96,7 @@ class TradeOutboxPublisherTest {
         TradeOutboxEntity second = outbox(2L, "p2");
         TradeOutboxEntity third = outbox(3L, "p3");
         List<TradeOutboxEntity> pending = List.of(first, second, third);
-        given(tradeOutboxRepository.findTop100ByStatusOrderByOutboxIdAsc(OutboxStatus.PENDING)).willReturn(pending);
+        given(tradeOutboxRepository.lockPendingForGroup("A")).willReturn(pending);
         given(streamOps.add(any(MapRecord.class)))
                 .willReturn(RecordId.of("1-0"))
                 .willThrow(new IllegalStateException("redis down"));
@@ -111,7 +113,7 @@ class TradeOutboxPublisherTest {
     }
 
     private TradeOutboxEntity outbox(Long id, String payload) {
-        TradeOutboxEntity entity = TradeOutboxEntity.of("TRADE_EXECUTED", payload);
+        TradeOutboxEntity entity = TradeOutboxEntity.of("TRADE_EXECUTED", payload, "A");
         entity.setOutboxId(id);
         return entity;
     }

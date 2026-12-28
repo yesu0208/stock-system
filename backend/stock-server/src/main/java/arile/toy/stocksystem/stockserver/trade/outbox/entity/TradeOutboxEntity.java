@@ -34,11 +34,19 @@ public class TradeOutboxEntity {
 
     private Instant publishedDateTime;
 
+    /** 이 이벤트를 만든(=발행할) 서버 그룹. 그룹마다 자기 이벤트만 발행해 중복 발행을 없애고 종목별 순서를 지킴 */
+    private String publisherGroup;
+
     public static TradeOutboxEntity of(String eventType, String payload) {
+        return of(eventType, payload, null);
+    }
+
+    public static TradeOutboxEntity of(String eventType, String payload, String publisherGroup) {
         var entity = new TradeOutboxEntity();
         entity.setEventType(eventType);
         entity.setPayload(payload);
         entity.setStatus(OutboxStatus.PENDING);
+        entity.setPublisherGroup(publisherGroup);
         return entity;
     }
 

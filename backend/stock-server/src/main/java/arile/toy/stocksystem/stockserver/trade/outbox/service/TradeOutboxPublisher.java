@@ -1,6 +1,5 @@
 package arile.toy.stocksystem.stockserver.trade.outbox.service;
 
-import arile.toy.stocksystem.stockserver.trade.outbox.entity.OutboxStatus;
 import arile.toy.stocksystem.stockserver.trade.outbox.entity.TradeOutboxEntity;
 import arile.toy.stocksystem.stockserver.trade.outbox.repository.TradeOutboxRepository;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -30,6 +29,10 @@ public class TradeOutboxPublisher {
     @Value("${redis.streams.trade-executed.key}")
     private String streamKey;
 
+    // 자기 그룹이 만든 이벤트만 발행
+    @Value("${server.group:A}")
+    private String serverGroup;
+
     private MeterRegistry meterRegistry = Metrics.globalRegistry;
 
     @Autowired
@@ -41,8 +44,8 @@ public class TradeOutboxPublisher {
     @Transactional
     public void publishPending() {
 
-        List<TradeOutboxEntity> pendingEvents =
-                tradeOutboxRepository.findTop100ByStatusOrderByOutboxIdAsc(OutboxStatus.PENDING);
+        // 그룹별로 잠그고 가져와 A·B 중복 발행 제거
+        List<TradeOutboxEntity> pendingEvents = tradeOutboxRepository.lockPendingForGroup(serverGroup);
 
         if (pendingEvents.isEmpty()) {
             return;
