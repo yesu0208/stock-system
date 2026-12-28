@@ -9,6 +9,7 @@ import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.Map;
 
 @Service
@@ -23,7 +24,7 @@ public class RedisOrderRequestEventPublisher implements OrderRequestEventPublish
     public void publishOrder(OrderRequestEvent event) {
         String streamKey = shardResolver.resolveStreamKey(event.stockCode());
 
-        Map<String, Object> payload = Map.of(
+        Map<String, Object> payload = new HashMap<>(Map.of(
                 "type", "ORDER_CREATED",
                 "username", event.username(),
                 "stockCode", event.stockCode(),
@@ -32,7 +33,11 @@ public class RedisOrderRequestEventPublisher implements OrderRequestEventPublish
                 "orderQuantity", String.valueOf(event.orderQuantity()),
                 "leverageRatio", String.valueOf(event.leverageRatio()),
                 "orderExecutionType", String.valueOf(event.orderExecutionType())
-        );
+        ));
+        // 요청 ID (없으면 싣지 않음: stock-server 는 없으면 예전처럼 처리)
+        if (event.clientOrderId() != null) {
+            payload.put("clientOrderId", event.clientOrderId());
+        }
 
         RecordId recordId = streamRedisTemplate.opsForStream().add(
                 StreamRecords.mapBacked(payload)
