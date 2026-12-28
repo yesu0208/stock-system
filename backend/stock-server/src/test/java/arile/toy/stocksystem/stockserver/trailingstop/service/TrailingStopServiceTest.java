@@ -10,6 +10,7 @@ import arile.toy.stocksystem.stockserver.trailingstop.registry.TrailingStopBookR
 import arile.toy.stocksystem.stockserver.trailingstop.repository.StockServerTrailingStopResponseRepository;
 import arile.toy.stocksystem.stockserver.trailingstop.repository.TrailingStopRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ class TrailingStopServiceTest {
     @Mock private TrailingStopResponseEventPublisher trailingStopResponseEventPublisher;
     @Mock private StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
     @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @Nested
@@ -55,7 +57,7 @@ class TrailingStopServiceTest {
         @DisplayName("매수: 초기 발동가 기준 금액+수수료를 예약하고, ACTIVE로 저장·북 등록·응답 발행한다")
         @Test
         void givenBuy_whenRegistering_thenReservesAtInitialTrigger() {
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerTrailingStop(request(TrailingStopType.BUY, LeverageRatio.SPOT));
@@ -79,18 +81,18 @@ class TrailingStopServiceTest {
         @Test
         void givenLeverageBuy_whenRegistering_thenReservesMarginPlusFee() {
             // 721,000 × 0.5 = 360,500 + 수수료 108
-            given(accountApiClient.reserveCash(USERNAME, 360_608L)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(360_608L), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerTrailingStop(request(TrailingStopType.BUY, LeverageRatio.X2));
 
-            then(accountApiClient).should().reserveCash(USERNAME, 360_608L);
+            then(accountApiClient).should().reserveCash(eq(USERNAME), eq(360_608L), anyString());
         }
 
         @DisplayName("레버리지 비율이 없으면 현물로 저장한다")
         @Test
         void givenNullLeverage_whenRegistering_thenSpot() {
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerTrailingStop(request(TrailingStopType.BUY, null));
@@ -101,16 +103,16 @@ class TrailingStopServiceTest {
         @DisplayName("매도: 현물은 주식을, 레버리지는 포지션을 예약하고 현금은 예약하지 않는다")
         @Test
         void givenSell_whenRegistering_thenReservesStockOrLeverage() {
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-            given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString())).willReturn(true);
             givenSaveAssignsId();
 
             sut.registerTrailingStop(request(TrailingStopType.SELL, LeverageRatio.SPOT));
             sut.registerTrailingStop(request(TrailingStopType.SELL, LeverageRatio.X2));
 
-            then(accountApiClient).should().reserveStock(USERNAME, STOCK_CODE, 10);
-            then(accountApiClient).should().reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
-            then(accountApiClient).should(never()).reserveCash(anyString(), anyLong());
+            then(accountApiClient).should().reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString());
+            then(accountApiClient).should().reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString());
+            then(accountApiClient).should(never()).reserveCash(anyString(), anyLong(), anyString());
         }
 
         @DisplayName("예약에 실패하면 매수는 잔고 부족, 매도는 보유 주식 부족 에러를 발행하고 저장하지 않는다")
@@ -118,8 +120,8 @@ class TrailingStopServiceTest {
         void givenReserveFails_whenRegistering_thenPublishesError() {
             var buy = request(TrailingStopType.BUY, LeverageRatio.SPOT);
             var sell = request(TrailingStopType.SELL, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(false);
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(false);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(false);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(false);
 
             sut.registerTrailingStop(buy);
             sut.registerTrailingStop(sell);
@@ -133,7 +135,7 @@ class TrailingStopServiceTest {
         @Test
         void givenBookRegisterFails_whenRegistering_thenCancelsAndRefunds() {
             var request = request(TrailingStopType.BUY, LeverageRatio.SPOT);
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
             willThrow(new IllegalStateException("book error")).given(trailingStopBookRegistry).register(any());
 
@@ -145,7 +147,7 @@ class TrailingStopServiceTest {
             then(trailingStopRepository).should(times(2)).save(captor.capture());
             assertThat(captor.getValue().getTrailingStopStatus()).isEqualTo(TrailingStopStatus.CANCELED);
             then(trailingStopBookRegistry).should().remove(STOCK_CODE, 1L);
-            then(accountApiClient).should().refundReservedCash(USERNAME, BUY_RESERVE);
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE));
             then(trailingStopResponseEventPublisher).should().publishError(request, TrailingStopResultCode.INTERNAL_ERROR);
             then(stockServerTrailingStopResponseRepository).shouldHaveNoInteractions();
         }
@@ -153,7 +155,7 @@ class TrailingStopServiceTest {
         @DisplayName("무효화 저장까지 실패해도 원래 예외에 첨부하고 환불은 진행한다")
         @Test
         void givenCancelSaveAlsoFails_whenRegistering_thenAttachesSuppressedAndRefunds() {
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(true);
             given(trailingStopRepository.save(any(TrailingStopEntity.class)))
                     .willAnswer(invocation -> {
                         TrailingStopEntity entity = invocation.getArgument(0);
@@ -168,14 +170,14 @@ class TrailingStopServiceTest {
                     .satisfies(e -> assertThat(e.getSuppressed()).singleElement()
                             .extracting(Throwable::getMessage).isEqualTo("cancel save error"));
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, BUY_RESERVE);
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE));
         }
 
         @DisplayName("저장 자체가 실패하면 무효화 없이 예약분만 환불한다 (현물 매도 → 주식, 레버리지 매도 → 포지션)")
         @Test
         void givenSaveFails_whenRegistering_thenRefundsOnly() {
-            given(accountApiClient.reserveStock(USERNAME, STOCK_CODE, 10)).willReturn(true);
-            given(accountApiClient.reserveLeverageStock(USERNAME, STOCK_CODE, "X2", 10)).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), anyString())).willReturn(true);
+            given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), anyString())).willReturn(true);
             given(trailingStopRepository.save(any())).willThrow(new IllegalStateException("db error"));
 
             assertThatThrownBy(() -> sut.registerTrailingStop(request(TrailingStopType.SELL, LeverageRatio.SPOT)))
@@ -184,14 +186,14 @@ class TrailingStopServiceTest {
                     .isInstanceOf(IllegalStateException.class);
 
             then(trailingStopBookRegistry).shouldHaveNoInteractions();
-            then(accountApiClient).should().refundReservedStock(USERNAME, STOCK_CODE, 10);
-            then(accountApiClient).should().refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 10);
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10));
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10));
         }
 
         @DisplayName("등록 후 Redis 응답 저장이 실패해도 예외 없이 응답을 발행한다 (재시도로 인한 중복 등록 방지)")
         @Test
         void givenResponseSaveFails_whenRegistering_thenDoesNotThrow() {
-            given(accountApiClient.reserveCash(USERNAME, BUY_RESERVE)).willReturn(true);
+            given(accountApiClient.reserveCash(eq(USERNAME), eq(BUY_RESERVE), anyString())).willReturn(true);
             givenSaveAssignsId();
             willThrow(new IllegalStateException("redis down"))
                     .given(stockServerTrailingStopResponseRepository).save(any());
@@ -199,7 +201,7 @@ class TrailingStopServiceTest {
             sut.registerTrailingStop(request(TrailingStopType.BUY, LeverageRatio.SPOT));
 
             then(trailingStopResponseEventPublisher).should().publish(any());
-            then(accountApiClient).should(never()).refundReservedCash(anyString(), anyLong());
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
     }
 

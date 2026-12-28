@@ -10,6 +10,7 @@ import arile.toy.stocksystem.stockserver.trailingstop.registry.TrailingStopBookR
 import arile.toy.stocksystem.stockserver.trailingstop.repository.StockServerTrailingStopResponseRepository;
 import arile.toy.stocksystem.stockserver.trailingstop.repository.TrailingStopRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,7 @@ public class TrailingStopService {
     private final StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
     private final AccountApiClient accountApiClient;
     private final ReserveAmountCalculator reserveAmountCalculator;
+    private final AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화
 
     public void registerTrailingStop(StockServerTrailingStopRequestEvent request) {
 
@@ -39,21 +41,23 @@ public class TrailingStopService {
 
         long reserveAmount = 0L;
 
+        // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
+        String reserveRequestId = AccountApiClient.newRequestId("trailing-reserve");
+
         if (request.trailingStopType() == TrailingStopType.BUY) {
 
             long orderAmount = (long) initialTriggerPrice * request.orderQuantity();
             reserveAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
-            boolean reserved = accountApiClient.reserveCash(request.username(), reserveAmount);
+            boolean reserved = accountApiClient.reserveCash(request.username(), reserveAmount, reserveRequestId);
             if (!reserved) {
                 trailingStopResponseEventPublisher.publishError(request, TrailingStopResultCode.INSUFFICIENT_BALANCE);
                 return;
             }
 
         } else {
-            boolean reserved = leverageRatio.isSpot()
-                    ? accountApiClient.reserveStock(request.username(), request.stockCode(), request.orderQuantity())
-                    : accountApiClient.reserveLeverageStock(request.username(), request.stockCode(), leverageRatio.name(), request.orderQuantity());
+            boolean reserved = accountApiClient.reserveStock(
+                    request.username(), request.stockCode(), leverageRatio, request.orderQuantity(), reserveRequestId);
 
             if (!reserved) {
                 trailingStopResponseEventPublisher.publishError(request, TrailingStopResultCode.INSUFFICIENT_STOCK);
@@ -93,15 +97,12 @@ public class TrailingStopService {
                 }
             }
 
+            // 예약 무효화를 outbox 에 기록
             if (request.trailingStopType() == TrailingStopType.BUY) {
-                accountApiClient.refundReservedCash(request.username(), reserveAmount);
+                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
             } else {
-                if (leverageRatio.isSpot()) {
-                    accountApiClient.refundReservedStock(request.username(), request.stockCode(), request.orderQuantity());
-                } else {
-                    accountApiClient.refundReservedLeverageStock(
-                            request.username(), request.stockCode(), leverageRatio.name(), request.orderQuantity());
-                }
+                accountCommandRecorder.recordVoidStock(reserveRequestId, request.username(), request.stockCode(),
+                        leverageRatio, request.orderQuantity());
             }
             trailingStopResponseEventPublisher.publishError(request, TrailingStopResultCode.INTERNAL_ERROR);
             throw e;
