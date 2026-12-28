@@ -122,31 +122,6 @@ public class AccountApiClient {
         };
     }
 
-    // ---------------------------------------------------------------- 바로 환불 (호출부를 outbox 로 옮기는 동안만 유지)
-
-    /** @deprecated 환불은 {@link AccountCommandRecorder} 로 기록한다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    public boolean refundReservedCash(String username, long amount) {
-        return call("/internal/accounts/{username}/refund-cash",
-                body("amount", amount, "requestId", newRequestId("refund-cash")), username) == CallResult.SUCCESS;
-    }
-
-    /** @deprecated 환불은 {@link AccountCommandRecorder} 로 기록한다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    public boolean refundReservedStock(String username, String stockCode, int quantity) {
-        return call("/internal/accounts/{username}/refund-stock",
-                body("stockCode", stockCode, "quantity", quantity, "requestId", newRequestId("refund-stock")),
-                username) == CallResult.SUCCESS;
-    }
-
-    /** @deprecated 환불은 {@link AccountCommandRecorder} 로 기록한다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    public boolean refundReservedLeverageStock(String username, String stockCode, String leverageRatio, int quantity) {
-        return call("/internal/accounts/{username}/refund-leverage-stock",
-                body("stockCode", stockCode, "leverageRatio", leverageRatio, "quantity", quantity,
-                        "requestId", newRequestId("refund-leverage-stock")), username) == CallResult.SUCCESS;
-    }
-
     // ---------------------------------------------------------------- 정산
 
     public void settle(Set<String> usernames) {
