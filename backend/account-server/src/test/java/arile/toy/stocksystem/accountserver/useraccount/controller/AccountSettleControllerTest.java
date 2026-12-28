@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.accountserver.useraccount.controller;
 
 import arile.toy.stocksystem.accountserver.leverage.service.LeveragePositionSettleService;
+import arile.toy.stocksystem.accountserver.trade.event.subscriber.TradeStreamDrainWaiter;
 import arile.toy.stocksystem.accountserver.useraccount.service.UserAccountService;
 import arile.toy.stocksystem.accountserver.userstock.service.UserStockService;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +38,9 @@ class AccountSettleControllerTest {
     @MockitoBean
     private LeveragePositionSettleService leveragePositionSettleService;
 
+    @MockitoBean
+    private TradeStreamDrainWaiter tradeStreamDrainWaiter;
+
     @Test
     @DisplayName("POST /internal/accounts/settle: 요청한 사용자들의 현금 → 주식 → 레버리지 순으로 정산한다")
     void settle() throws Exception {
@@ -50,7 +54,9 @@ class AccountSettleControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(""));
 
-        InOrder inOrder = inOrder(userAccountService, userStockService, leveragePositionSettleService);
+        // 체결 반영 스트림 소진을 먼저 기다린 뒤 정산
+        InOrder inOrder = inOrder(tradeStreamDrainWaiter, userAccountService, userStockService, leveragePositionSettleService);
+        inOrder.verify(tradeStreamDrainWaiter).awaitDrained(AccountSettleController.DRAIN_TIMEOUT);
         inOrder.verify(userAccountService).settleAccounts(usernames);
         inOrder.verify(userStockService).settleStocks(usernames);
         inOrder.verify(leveragePositionSettleService).settleLeveragePositions(usernames);
@@ -73,7 +79,8 @@ class AccountSettleControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(""));
 
-        InOrder inOrder = inOrder(userAccountService, userStockService, leveragePositionSettleService);
+        InOrder inOrder = inOrder(tradeStreamDrainWaiter, userAccountService, userStockService, leveragePositionSettleService);
+        inOrder.verify(tradeStreamDrainWaiter).awaitDrained(AccountSettleController.DRAIN_TIMEOUT);
         inOrder.verify(userAccountService).settleAllAccounts();
         inOrder.verify(userStockService).settleAllStocks();
         inOrder.verify(leveragePositionSettleService).settleAllLeveragePositions();

@@ -7,8 +7,11 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +34,14 @@ public class UserAccountService {
     @Value("${account.initial-balance}")
     private long initialBalance;
 
+    // 정산 불일치 메트릭 (다른 컴포넌트와 같은 방식: 기본은 전역 레지스트리, 스프링이 주입)
+    private MeterRegistry meterRegistry = Metrics.globalRegistry;
+
+    @Autowired
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
+    }
+
     @Transactional
     public void createAccountIfAbsent(String username) {
 
@@ -52,41 +63,63 @@ public class UserAccountService {
                         new HashMap<>()));
     }
 
+    /**
+     * 장 마감 정산: Redis 현금 상태를 DB 잔고에 맞춘다.
+     *
+     * DB 잔고를 정답으로 사용
+     * - Redis(가용 + 예약)를 정답으로 쓰면 그 값을 다시 Redis 에 쓰게 되어, 한 번 어긋나면 계속 어긋난 채로 남고
+     *   Redis 키가 사라지면(0 으로 간주) 잔고가 0 으로 보인다
+     * - DB balance 는 체결·이자·청산 반영 때마다 트랜잭션으로 갱신되는 원장 값이고, 장 마감 뒤에는 미체결 주문이 모두
+     *   취소되어 예약금이 0 이어야 하므로 → available = DB balance, reserved = 0, 계좌 상태도 DB 값으로 맞춤
+     * - 보유 종목(stocks)은 같은 정산 흐름의 UserStockService.settleStocks 가 DB 기준으로 다시 씀
+     * - 장중에는 호출하면 안 됨 (미체결 주문의 예약금까지 풀림). 관리자 재구축도 장 마감 뒤에만 /internal/accounts/settle-all
+     */
     @Transactional
     public void settleAccounts(Set<String> usernames) {
+
+        int mismatched = 0;
 
         for (String username : usernames) {
             Optional<UserAccountEntity> optionalAccount = userAccountRepository.findByUsername(username);
 
-            optionalAccount.ifPresentOrElse(account -> {
+            if (optionalAccount.isEmpty()) {
+                log.warn("Account not found for user {}", username);
+                continue;
+            }
 
-                Long availableCash = userAccountRedisRepository.getAvailableCash(username);
-                Long reservedCash = userAccountRedisRepository.getReservedCash(username);
+            UserAccountEntity account = optionalAccount.get();
+            long dbBalance = account.getBalance();
+            String dbStatus = account.getAccountStatus().name();
 
-                if (availableCash == null || reservedCash == null) {
-                    log.error("Redis balance is null. username={}, availableCash={}, reservedCash={}",
-                            username, availableCash, reservedCash);
+            UserAccountMessage redisAccount = userAccountRedisRepository.findByUsername(username);
 
-                    // null 안전 처리 (0으로 간주)
-                    availableCash = availableCash == null ? 0L : availableCash;
-                    reservedCash = reservedCash == null ? 0L : reservedCash;
-                }
+            if (redisAccount == null) {
+                // Redis 에 계좌가 없으면(유실·재기동) 0 으로 보지 않고 DB 로 다시 적재
+                log.error("Redis account missing. Rebuilding from DB. username={}, dbBalance={}", username, dbBalance);
+            } else {
+                long redisAvailable = redisAccount.availableCash() == null ? 0L : redisAccount.availableCash();
+                long redisReserved = redisAccount.reservedCash() == null ? 0L : redisAccount.reservedCash();
 
-                Long balance = availableCash + reservedCash;
-
-                if (!account.getBalance().equals(balance) || reservedCash != 0) {
-                    log.warn("Redis balance out of sync for user {}. DB: {}, Redis: {}",
-                            username, account.getBalance(), balance);
-
-                    userAccountRedisRepository.updateAccountAfterClose(username, balance);
-                    accountUpdateEventPublisher.publish(username);
-                } else {
+                if (redisAvailable == dbBalance && redisReserved == 0 && dbStatus.equals(redisAccount.accountStatus())) {
                     log.info("Redis balance in sync for user {}", username);
+                    continue;
                 }
-            }, () -> log.warn("Account not found for user {}", username));
+
+                log.warn("Redis balance out of sync for user {}. DB balance={}, status={} / Redis available={}, reserved={}, status={}",
+                        username, dbBalance, dbStatus, redisAvailable, redisReserved, redisAccount.accountStatus());
+            }
+
+            // available = DB balance, reserved = 0 (stocks 필드는 건드리지 않음)
+            userAccountRedisRepository.updateAccountAfterClose(username, dbBalance);
+            userAccountRedisRepository.saveAccountStatus(username, dbStatus);
+            accountUpdateEventPublisher.publish(username);
+            mismatched++;
         }
 
-        log.info("Account settlement completed for {} users.", usernames.size());
+        // 불일치 건수 기록 (0 이 아니면 대사 필요 → 알림 대상)
+        meterRegistry.counter("account.settlement.mismatch").increment(mismatched);
+
+        log.info("Account settlement completed for {} users. mismatched={}", usernames.size(), mismatched);
     }
 
     @Transactional
