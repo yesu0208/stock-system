@@ -8,8 +8,10 @@ import arile.toy.stocksystem.accountserver.trade.dto.TradeType;
 import arile.toy.stocksystem.accountserver.trade.event.TradeExecutedEvent;
 import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
+import arile.toy.stocksystem.accountserver.useraccount.entity.ProcessedRequestEntity;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
+import arile.toy.stocksystem.accountserver.useraccount.repository.ProcessedRequestRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +48,7 @@ class LeveragePositionApplyServiceTest {
     @Mock private AccountBalanceCommand accountBalanceCommand;
     @Mock private TradeCostCalculator tradeCostCalculator;
     @Mock private UserAccountRedisRepository userAccountRedisRepository;
+    @Mock private ProcessedRequestRepository processedRequestRepository;
 
     @InjectMocks
     private LeveragePositionApplyService service;
@@ -442,6 +445,121 @@ class LeveragePositionApplyServiceTest {
             assertThat(position.getAvailableQuantity()).isEqualTo(10);
             verify(leveragePositionRepository).save(position);
             verify(redisSyncer).sync(position);
+        }
+    }
+
+    // ===================== 요청 ID 멱등 처리 =====================
+
+    @Nested
+    @DisplayName("요청 ID 멱등 예약·환불·무효화")
+    class Idempotent {
+
+        private static final String REQUEST_ID = "order-reserve:user1:c-1";
+
+        @Test
+        @DisplayName("처음 온 예약은 수량을 차감하고 결과를 기록한다")
+        void firstReserve_recordsResult() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            givenPosition(position);
+            given(processedRequestRepository.findById(REQUEST_ID)).willReturn(Optional.empty());
+
+            assertThat(service.reserveLeverageStock(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            ArgumentCaptor<ProcessedRequestEntity> captor = ArgumentCaptor.forClass(ProcessedRequestEntity.class);
+            verify(processedRequestRepository).save(captor.capture());
+            assertThat(captor.getValue().getRequestId()).isEqualTo(REQUEST_ID);
+            assertThat(captor.getValue().isResult()).isTrue();
+        }
+
+        @Test
+        @DisplayName("같은 요청이 다시 오면(재시도) 수량을 또 차감하지 않고 처음 결과를 돌려준다")
+        void retriedReserve_returnsPreviousResult() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+            given(processedRequestRepository.findById(REQUEST_ID))
+                    .willReturn(Optional.of(ProcessedRequestEntity.of(REQUEST_ID, true)));
+
+            assertThat(service.reserveLeverageStock(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            verify(processedRequestRepository, never()).save(any());
+            verifyNoInteractions(redisSyncer);
+        }
+
+        @Test
+        @DisplayName("같은 환불 요청은 한 번만 되돌린다")
+        void retriedRefund_appliesOnce() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+            given(processedRequestRepository.findById("refund-1"))
+                    .willReturn(Optional.of(ProcessedRequestEntity.of("refund-1", true)));
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, 4, "refund-1")).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+        }
+
+        @Test
+        @DisplayName("환불해도 매도 가능 수량은 보유 수량을 넘지 않는다 (정산 뒤 늦게 온 환불)")
+        void refund_capsAtQuantity() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(8);
+            givenPosition(position);
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, 4)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(10);
+        }
+
+        @Test
+        @DisplayName("예약 성공 기록이 있으면 무효화 시 수량을 되돌리고 같은 요청 ID 재사용을 막는다")
+        void voidAfterReserved_refundsAndBlocksReuse() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+            ProcessedRequestEntity previous = ProcessedRequestEntity.of(REQUEST_ID, true);
+            given(processedRequestRepository.existsById(REQUEST_ID + ":void")).willReturn(false);
+            given(processedRequestRepository.findById(REQUEST_ID)).willReturn(Optional.of(previous));
+
+            assertThat(service.voidLeverageStockReservation(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(10);
+            assertThat(previous.isResult()).isFalse();
+            verify(processedRequestRepository).save(argThatRequest(REQUEST_ID + ":void"));
+        }
+
+        @Test
+        @DisplayName("예약이 아직 처리되지 않았으면 실패 결과를 먼저 기록해 늦게 온 예약이 실패하게 한다")
+        void voidBeforeReserve_recordsFailureFirst() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            givenPosition(position);
+            given(processedRequestRepository.existsById(REQUEST_ID + ":void")).willReturn(false);
+            given(processedRequestRepository.findById(REQUEST_ID)).willReturn(Optional.empty());
+
+            assertThat(service.voidLeverageStockReservation(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(10);
+            verify(processedRequestRepository).save(argThatRequest(REQUEST_ID));
+            verify(processedRequestRepository).save(argThatRequest(REQUEST_ID + ":void"));
+        }
+
+        @Test
+        @DisplayName("이미 무효화한 요청은 아무것도 하지 않는다")
+        void alreadyVoided_doesNothing() {
+            givenPosition(position(10, 700_000L, 700_100L));
+            given(processedRequestRepository.existsById(REQUEST_ID + ":void")).willReturn(true);
+
+            assertThat(service.voidLeverageStockReservation(USERNAME, STOCK_CODE, RATIO, 4, REQUEST_ID)).isTrue();
+
+            verify(processedRequestRepository, never()).save(any());
+            verifyNoInteractions(redisSyncer);
+        }
+
+        private ProcessedRequestEntity argThatRequest(String requestId) {
+            return org.mockito.ArgumentMatchers.argThat(e -> e != null && requestId.equals(e.getRequestId()));
         }
     }
 }
