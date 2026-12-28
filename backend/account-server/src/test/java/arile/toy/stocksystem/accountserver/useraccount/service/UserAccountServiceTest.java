@@ -8,6 +8,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,6 +43,9 @@ class UserAccountServiceTest {
     private static final String USERNAME = "user1";
     private static final long INITIAL_BALANCE = 1_000_000_000L;
 
+    // 현금 원장: 실제 기록기 + 저장소 mock (저장된 줄을 확인)
+    @Mock private CashLedgerRepository cashLedgerRepository;
+
     @Mock
     private UserAccountRepository userAccountRepository;
 
@@ -58,6 +63,8 @@ class UserAccountServiceTest {
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(userAccountService, "cashLedgerRecorder",
+                new CashLedgerRecorder(cashLedgerRepository));
         ReflectionTestUtils.setField(userAccountService, "initialBalance", INITIAL_BALANCE);
     }
 

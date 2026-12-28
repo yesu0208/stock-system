@@ -7,6 +7,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +32,7 @@ public class UserAccountService {
     private final UserAccountRedisRepository userAccountRedisRepository;
     private final UserRankRepository userRankRepository;
     private final AccountUpdateEventPublisher accountUpdateEventPublisher;
+    private final CashLedgerRecorder cashLedgerRecorder;
 
     @Value("${account.initial-balance}")
     private long initialBalance;
@@ -55,6 +58,10 @@ public class UserAccountService {
 
         userAccountRepository.save(userAccountEntity);
         userRankRepository.save(UserRankEntity.of(username, initialBalance));
+        // 원장: 초기 자금(+) → 원장 합계 == 잔고 대사의 시작점
+        cashLedgerRecorder.entries(username, 0L, "initial")
+                .add(LedgerRefType.INITIAL, initialBalance)
+                .save();
 
         log.info("UserAccount created. username={}, cash={}", username, initialBalance);
 
