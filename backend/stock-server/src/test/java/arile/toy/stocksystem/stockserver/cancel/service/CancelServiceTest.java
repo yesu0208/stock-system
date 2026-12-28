@@ -12,7 +12,7 @@ import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderRespon
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
 import arile.toy.stocksystem.stockserver.order.service.QueuePositionBroadcastService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoOrderLifecycleListener;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,6 +22,8 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Optional;
 
@@ -38,6 +40,8 @@ class CancelServiceTest {
     private static final Long ORDER_ID = 1L;
     private static final String USERNAME = "user";
     private static final String STOCK_CODE = "005930";
+    // 주문별로 고정된 환불 요청 ID → account-server 에 한 번만 반영
+    private static final String REFUND_ID = "order:" + ORDER_ID + ":cancel-refund";
 
     @InjectMocks private CancelService sut;
 
@@ -46,7 +50,7 @@ class CancelServiceTest {
     @Mock private OrderQueueRegistry orderQueueRegistry;
     @Mock private CancelResponseEventPublisher cancelResponseEventPublisher;
     @Mock private StockServerOrderResponseRepository stockServerOrderResponseRepository;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 기록
     @Mock private OtocoOrderLifecycleListener otocoOrderLifecycleListener;
     @Mock private QueuePositionBroadcastService queuePositionBroadcastService;
 
@@ -62,7 +66,7 @@ class CancelServiceTest {
 
             sut.registerCancel(CancelRequestEvent.of(ORDER_ID, STOCK_CODE, "other"));
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(cancelRepository).shouldHaveNoInteractions();
             then(orderQueueRegistry).shouldHaveNoInteractions();
             then(cancelResponseEventPublisher).shouldHaveNoInteractions();
@@ -77,7 +81,7 @@ class CancelServiceTest {
 
             then(cancelResponseEventPublisher).should().publish(argThat(e ->
                     !e.success() && e.errorCode() == CancelErrorCode.ALREADY_CANCELLED));
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("이미 체결된 주문이면 ALREADY_FILLED 실패 응답만 보낸다")
@@ -89,7 +93,7 @@ class CancelServiceTest {
 
             then(cancelResponseEventPublisher).should().publish(argThat(e ->
                     !e.success() && e.errorCode() == CancelErrorCode.ALREADY_FILLED));
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("현물 매수 주문 취소: 잔량 금액 + 남은 수수료를 환불하고, 취소 이력·대기열·응답을 처리한다")
@@ -97,7 +101,6 @@ class CancelServiceTest {
         void givenOpenSpotBuy_whenCancelling_thenRefundsCashAndCompletes() {
             // 70,000 × 10 + 수수료 105
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(true);
 
             sut.registerCancel(request());
 
@@ -118,22 +121,20 @@ class CancelServiceTest {
         void givenPartialSpotBuy_whenCancelling_thenRefundsRemainingOnly() {
             // 70,000 × 4 + 남은 수수료 42
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 4, 42L, null), OrderStatus.PARTIAL);
-            given(accountApiClient.refundReservedCash(USERNAME, 280_042L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, 280_042L);
+            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 280_042L);
         }
 
         @DisplayName("레버리지 매수 주문은 저장된 남은 증거금 + 남은 수수료를 환불한다")
         @Test
         void givenLeverageBuyWithReservedMargin_whenCancelling_thenRefundsReservedMargin() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.X2, 4, 42L, 140_000L), OrderStatus.PARTIAL);
-            given(accountApiClient.refundReservedCash(USERNAME, 140_042L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, 140_042L);
+            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 140_042L);
         }
 
         @DisplayName("저장된 증거금이 없는 레버리지 매수 주문(이전 데이터)은 잔량 금액으로 증거금을 계산해 환불한다")
@@ -141,22 +142,21 @@ class CancelServiceTest {
         void givenLeverageBuyWithoutReservedMargin_whenCancelling_thenCalculatesMargin() {
             // 280,000 × 0.5 = 140,000, 수수료 null → 0
             givenUserCancel(order(OrderType.BUY, LeverageRatio.X2, 4, null, null), OrderStatus.PARTIAL);
-            given(accountApiClient.refundReservedCash(USERNAME, 140_000L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should().refundReservedCash(USERNAME, 140_000L);
+            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 140_000L);
         }
 
         @DisplayName("현물 매도 주문은 남은 수량만큼 보유 주식을 환불한다")
         @Test
         void givenSpotSell_whenCancelling_thenRefundsStock() {
             givenUserCancel(order(OrderType.SELL, LeverageRatio.SPOT, 7, null, null), OrderStatus.PARTIAL);
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 7)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should(never()).refundReservedCash(anyString(), anyLong());
+            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 7);
+            then(accountCommandRecorder).should(never()).recordRefundCash(anyString(), anyString(), anyLong());
             then(queuePositionBroadcastService).should().broadcast(STOCK_CODE, OrderType.SELL);
         }
 
@@ -164,37 +164,36 @@ class CancelServiceTest {
         @Test
         void givenLeverageSell_whenCancelling_thenRefundsLeverageStock() {
             givenUserCancel(order(OrderType.SELL, LeverageRatio.X2, 7, null, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedLeverageStock(USERNAME, STOCK_CODE, "X2", 7)).willReturn(true);
 
             sut.registerCancel(request());
 
-            then(accountApiClient).should(never()).refundReservedStock(anyString(), anyString(), anyInt());
+            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.X2, 7);
         }
 
-        @DisplayName("DB 작업을 모두 끝낸 뒤 환불하고, 환불 성공 후에 대기열에서 제거한다")
+        @DisplayName("취소 기록·OTOCO 반영 뒤 환불 명령을 기록하고, 그다음(커밋 뒤) 대기열에서 제거한다")
         @Test
         void givenOpenOrder_whenCancelling_thenRefundsAfterDbWorkAndBeforeQueueRemoval() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            InOrder inOrder = inOrder(cancelRepository, otocoOrderLifecycleListener, accountApiClient, orderQueueRegistry);
+            InOrder inOrder = inOrder(cancelRepository, otocoOrderLifecycleListener, accountCommandRecorder, orderQueueRegistry);
             inOrder.verify(cancelRepository).save(any(CancelEntity.class));
             inOrder.verify(otocoOrderLifecycleListener).onOrderCanceled(ORDER_ID);
-            inOrder.verify(accountApiClient).refundReservedCash(USERNAME, 700_105L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
             inOrder.verify(orderQueueRegistry).orderCancel(ORDER_ID, STOCK_CODE);
         }
 
-        @DisplayName("환불에 실패하면 내부 에러 응답 후 예외를 던지고, 대기열에서 제거하지 않는다 (롤백 대상)")
+        @DisplayName("환불 명령 기록(outbox)이 실패하면 내부 에러 응답 후 예외를 던지고, 대기열에서 제거하지 않는다 (롤백 대상)")
         @Test
         void givenRefundFails_whenCancelling_thenPublishesErrorAndRethrows() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed"))
+                    .given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Cash refund failed");
+                    .hasMessage("outbox insert failed");
 
             then(orderQueueRegistry).should(never()).orderCancel(anyLong(), anyString());
             then(queuePositionBroadcastService).shouldHaveNoInteractions();
@@ -203,15 +202,16 @@ class CancelServiceTest {
                     !e.success() && e.errorCode() == CancelErrorCode.INTERNAL_ERROR));
         }
 
-        @DisplayName("주식 환불에 실패해도 예외를 던지고 대기열에서 제거하지 않는다")
+        @DisplayName("주식 환불 명령 기록이 실패해도 예외를 던지고 대기열에서 제거하지 않는다")
         @Test
         void givenStockRefundFails_whenCancelling_thenRethrows() {
             givenUserCancel(order(OrderType.SELL, LeverageRatio.SPOT, 7, null, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedStock(USERNAME, STOCK_CODE, 7)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed"))
+                    .given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 7);
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessage("Stock refund failed");
+                    .hasMessage("outbox insert failed");
 
             then(orderQueueRegistry).should(never()).orderCancel(anyLong(), anyString());
         }
@@ -225,7 +225,7 @@ class CancelServiceTest {
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class);
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(orderQueueRegistry).should(never()).orderCancel(anyLong(), anyString());
         }
 
@@ -239,14 +239,34 @@ class CancelServiceTest {
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class);
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
+        }
+
+        @DisplayName("트랜잭션 안에서는 커밋 전까지 대기열 제거·성공 응답을 미룬다 (롤백되면 주문이 그대로 남아야 함)")
+        @Test
+        void givenTransaction_whenCancelling_thenDefersQueueRemovalUntilCommit() {
+            givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                sut.registerCancel(request());
+
+                then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 700_105L);
+                then(orderQueueRegistry).shouldHaveNoInteractions();
+                then(cancelResponseEventPublisher).shouldHaveNoInteractions();
+
+                TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+                then(orderQueueRegistry).should().orderCancel(ORDER_ID, STOCK_CODE);
+                then(cancelResponseEventPublisher).should().publish(argThat(CancelResponseEvent::success));
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
         }
 
         @DisplayName("환불 이후 대기열 순번 알림이 실패해도 예외 없이 성공 응답을 보낸다 (중복 환불 방지)")
         @Test
         void givenBroadcastFailsAfterRefund_whenCancelling_thenStillSucceeds() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(true);
             willThrow(new IllegalStateException("broadcast error"))
                     .given(queuePositionBroadcastService).broadcast(STOCK_CODE, OrderType.BUY);
 
@@ -259,7 +279,6 @@ class CancelServiceTest {
         @Test
         void givenResponseDeleteFailsAfterRefund_whenCancelling_thenStillSucceeds() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(true);
             willThrow(new IllegalStateException("redis error"))
                     .given(stockServerOrderResponseRepository).delete(USERNAME, ORDER_ID);
 
@@ -282,7 +301,7 @@ class CancelServiceTest {
 
             sut.forceCancel(ORDER_ID);
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(cancelRepository).shouldHaveNoInteractions();
             then(cancelResponseEventPublisher).shouldHaveNoInteractions();
         }
@@ -293,7 +312,6 @@ class CancelServiceTest {
             given(orderService.updateOrderStatusByCancelEvent(ORDER_ID))
                     .willReturn(UpdateOrderStatusResult.of(
                             order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN));
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(true);
 
             sut.forceCancel(ORDER_ID);
 
@@ -301,15 +319,17 @@ class CancelServiceTest {
             then(cancelResponseEventPublisher).should().publish(argThat(CancelResponseEvent::success));
         }
 
-        @DisplayName("[현재 동작] 환불에 실패해도 예외를 밖으로 던지지 않는다 (트랜잭션 처리는 후속 작업에서 재검토)")
+        // 환불 실패를 삼키고 CANCELED 로 커밋하면 예약금이 묶이고 마감 정리 실패 집계도 0 이 된다
+        @DisplayName("환불 명령 기록이 실패하면 예외를 던져 주문 상태 변경까지 롤백되게 한다")
         @Test
-        void givenRefundFails_whenForceCancelling_thenSwallowsException() {
+        void givenRefundFails_whenForceCancelling_thenRethrows() {
             given(orderService.updateOrderStatusByCancelEvent(ORDER_ID))
                     .willReturn(UpdateOrderStatusResult.of(
                             order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN));
-            given(accountApiClient.refundReservedCash(USERNAME, 700_105L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed"))
+                    .given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
 
-            assertThatCode(() -> sut.forceCancel(ORDER_ID)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> sut.forceCancel(ORDER_ID)).isInstanceOf(IllegalStateException.class);
 
             then(orderQueueRegistry).should(never()).orderCancel(anyLong(), anyString());
             then(cancelResponseEventPublisher).shouldHaveNoInteractions();

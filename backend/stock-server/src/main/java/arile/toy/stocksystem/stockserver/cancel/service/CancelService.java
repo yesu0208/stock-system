@@ -15,7 +15,8 @@ import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderRespon
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
 import arile.toy.stocksystem.stockserver.order.service.QueuePositionBroadcastService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoOrderLifecycleListener;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,7 +32,7 @@ public class CancelService {
     private final OrderQueueRegistry orderQueueRegistry;
     private final CancelResponseEventPublisher cancelResponseEventPublisher;
     private final StockServerOrderResponseRepository stockServerOrderResponseRepository;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 로
     private final OtocoOrderLifecycleListener otocoOrderLifecycleListener;
     private final QueuePositionBroadcastService queuePositionBroadcastService;
 
@@ -65,7 +66,6 @@ public class CancelService {
 
                 try {
                     cancelInternal(orderEntity);
-                    publishSuccess(orderEntity);
 
                 } catch (Exception e) {
 
@@ -91,19 +91,19 @@ public class CancelService {
 
         var orderEntity = result.orderEntity();
 
-        try {
-            cancelInternal(orderEntity);
-            publishSuccess(orderEntity);
-        } catch (Exception e) {
-            log.error("Force cancel failed. orderId={}", orderId, e);
-        }
+        // 예외를 삼키지 않음: 환불은 outbox 기록이라 실패하면 DB 오류뿐이고, 롤백돼야 주문이 OPEN 으로 남음
+        // (환불 실패를 삼키고 CANCELED 로 커밋하면 예약금이 정산 때까지 묶이고, 마감 정리의 실패 집계도 항상 0 이 된다)
+        cancelInternal(orderEntity);
     }
 
     /**
-     * 실행 순서 주의: 되돌릴 수 있는 DB 작업 -> 되돌릴 수 없는 외부 환불 -> 메모리 대기열 제거 -> 부가 알림.
-     * 환불 이후 단계에서 예외가 나 트랜잭션이 롤백되면, 주문은 OPEN으로 돌아가는데 돈은 이미 환불된 상태가 되고
-     * 재시도 시 한 번 더 환불됨. 따라서 실패할 수 있는 DB 작업은 모두 환불 전에 끝내고,
-     * 환불 이후에는 예외가 밖으로 나가지 않도록 함.
+     * 실행 순서
+     * 1) 같은 트랜잭션: 취소 기록 → OTOCO 반영 → 환불 명령을 outbox 에 기록
+     * 2) 커밋된 뒤: 메모리 대기열에서 제거 → 대기 순번 알림 → 취소 결과 응답
+     *
+     * 트랜잭션 안에서 HTTP 로 바로 환불하면 주문 행 잠금(FOR UPDATE)을 최대 10초 쥐어 그 주문을 체결하려는 시세 스레드가 멈추고,
+     * 환불 뒤 커밋이 실패하면 주문은 OPEN 인데 돈은 환불된 상태가 되어 재시도 때 또 환불된다.
+     * 그래서 환불은 커밋과 함께만 남기고(같이 롤백), 전송은 AccountCommandOutboxPublisher 가 requestId 로 한 번만 반영되게 보냄.
      */
     private void cancelInternal(OrderEntity orderEntity) {
 
@@ -113,26 +113,36 @@ public class CancelService {
 
         otocoOrderLifecycleListener.onOrderCanceled(orderEntity.getOrderId());
 
-        refund(orderEntity);
+        recordRefund(orderEntity);
 
-        // 환불까지 끝난 뒤에 대기열에서 제거 (환불 실패로 롤백되면 주문은 대기열에 그대로 남아 있어야 함)
-        orderQueueRegistry.orderCancel(
-                orderEntity.getOrderId(),
-                orderEntity.getStockCode()
-        );
+        AfterCommit.run("order cancel " + orderEntity.getOrderId(), () -> {
+            // 취소는 이미 커밋됨: 메모리 대기열 제거가 실패해도 성공 응답은 보냄
+            // (대기열에 남더라도 체결 시 DB 상태가 CANCELED 라 OrderNotFound/잔량 0 으로 버려짐)
+            try {
+                orderQueueRegistry.orderCancel(
+                        orderEntity.getOrderId(),
+                        orderEntity.getStockCode()
+                );
+            } catch (Exception e) {
+                log.error("Order queue remove failed after cancel commit. orderId={}", orderEntity.getOrderId(), e);
+            }
 
-        // 대기열 순번 알림은 부가 기능: 실패해도 취소 결과(환불 완료)를 되돌리지 않음
-        try {
-            queuePositionBroadcastService.broadcast(orderEntity.getStockCode(), orderEntity.getOrderType());
-        } catch (Exception e) {
-            log.warn("Queue position broadcast failed after cancel. orderId={}", orderEntity.getOrderId(), e);
-        }
+            // 대기열 순번 알림은 부가 기능: 실패해도 취소 결과를 되돌리지 않음
+            try {
+                queuePositionBroadcastService.broadcast(orderEntity.getStockCode(), orderEntity.getOrderType());
+            } catch (Exception e) {
+                log.warn("Queue position broadcast failed after cancel. orderId={}", orderEntity.getOrderId(), e);
+            }
+
+            publishSuccess(orderEntity);
+        });
     }
 
-    private void refund(OrderEntity orderEntity) {
+    // HTTP 환불 대신 환불 명령을 outbox 에 기록 (requestId = 주문별 고정 → 한 번만 반영)
+    private void recordRefund(OrderEntity orderEntity) {
 
-        boolean refunded;
         LeverageRatio leverageRatio = orderEntity.getLeverageRatio();
+        String requestId = "order:" + orderEntity.getOrderId() + ":cancel-refund";
 
         if (orderEntity.getOrderType() == OrderType.BUY) {
 
@@ -151,32 +161,12 @@ public class CancelService {
                     ? orderEntity.getRemainingReservedFee()
                     : 0L;
 
-            long refundAmount = principal + remainingFee;
-
-            refunded = accountApiClient.refundReservedCash(orderEntity.getUsername(), refundAmount);
-
-            if (!refunded) {
-                log.error("Redis cash refund failed. orderId={}, username={}",
-                        orderEntity.getOrderId(),
-                        orderEntity.getUsername());
-
-                throw new IllegalStateException("Cash refund failed");
-            }
+            accountCommandRecorder.recordRefundCash(requestId, orderEntity.getUsername(), principal + remainingFee);
 
         } else {
 
-            refunded = leverageRatio.isSpot()
-                    ? accountApiClient.refundReservedStock(orderEntity.getUsername(), orderEntity.getStockCode(), orderEntity.getRemainingQuantity())
-                    : accountApiClient.refundReservedLeverageStock(orderEntity.getUsername(), orderEntity.getStockCode(),
-                    leverageRatio.name(), orderEntity.getRemainingQuantity());
-
-            if (!refunded) {
-                log.error("Redis stock refund failed. orderId={}, username={}",
-                        orderEntity.getOrderId(),
-                        orderEntity.getUsername());
-
-                throw new IllegalStateException("Stock refund failed");
-            }
+            accountCommandRecorder.recordRefundStock(requestId, orderEntity.getUsername(), orderEntity.getStockCode(),
+                    leverageRatio, orderEntity.getRemainingQuantity());
         }
     }
 
