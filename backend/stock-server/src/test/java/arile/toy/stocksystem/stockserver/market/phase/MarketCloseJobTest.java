@@ -3,6 +3,7 @@ package arile.toy.stocksystem.stockserver.market.phase;
 import arile.toy.stocksystem.stockserver.external.stock.checker.MarketTimeChecker;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandOutboxPublisher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +32,7 @@ class MarketCloseJobTest {
     @Mock private ExternalStockProperties externalStockProperties;
     @Mock private MarketCloseCoordinator marketCloseCoordinator;
     @Mock private MarketTimeChecker marketTimeChecker;
+    @Mock private AccountCommandOutboxPublisher accountCommandOutboxPublisher;
 
     @DisplayName("휴장일이면 락을 잡지 않고 아무것도 하지 않는다")
     @Test
@@ -64,9 +66,11 @@ class MarketCloseJobTest {
         sut.runMarketCloseJob();
 
         InOrder inOrder = inOrder(marketCloseCleanupService, marketCloseCoordinator,
-                accountApiClient, marketClosePublisher, marketCloseLock);
+                accountCommandOutboxPublisher, accountApiClient, marketClosePublisher, marketCloseLock);
         inOrder.verify(marketCloseCleanupService).cleanUp(STOCK_CODES);
         inOrder.verify(marketCloseCoordinator).markDoneAndCheckLast();
+        // 정산 전에 쌓인 환불 명령을 먼저 보냄 (정산과 늦은 환불이 섞이지 않게)
+        inOrder.verify(accountCommandOutboxPublisher).drain(java.time.Duration.ofSeconds(60));
         inOrder.verify(accountApiClient).settleAll();
         inOrder.verify(marketClosePublisher).publishMarketClose("REGULAR");
         inOrder.verify(marketCloseLock).release();
@@ -94,8 +98,22 @@ class MarketCloseJobTest {
 
         sut.runMarketCloseJob();
 
+        // 실패 건이 남으면 몇 번 더 정리를 시도한 뒤에도 완료 표시·정산은 진행
+        then(marketCloseCleanupService).should(times(3)).cleanUp(STOCK_CODES);
         then(accountApiClient).should().settleAll();
         then(marketClosePublisher).should().publishMarketClose("REGULAR");
+    }
+
+    @DisplayName("재시도에서 실패 건이 0이 되면 더 시도하지 않는다")
+    @Test
+    void givenCleanupRecovers_whenRunning_thenStopsRetrying() {
+        givenRunnable();
+        given(marketCloseCleanupService.cleanUp(STOCK_CODES)).willReturn(2, 0);
+        given(marketCloseCoordinator.markDoneAndCheckLast()).willReturn(false);
+
+        sut.runMarketCloseJob();
+
+        then(marketCloseCleanupService).should(times(2)).cleanUp(STOCK_CODES);
     }
 
     @DisplayName("정산 중 예외가 나도 락은 반드시 해제한다")
@@ -112,6 +130,7 @@ class MarketCloseJobTest {
     }
 
     private void givenRunnable() {
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "cleanupRetryDelayMillis", 0L);
         given(marketTimeChecker.isTodayHoliday()).willReturn(false);
         given(marketCloseLock.acquire()).willReturn(true);
         given(externalStockProperties.getOpen()).willReturn(STOCK_CODES);

@@ -3,6 +3,7 @@ package arile.toy.stocksystem.stockserver.market.phase;
 import arile.toy.stocksystem.stockserver.external.stock.checker.MarketTimeChecker;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandOutboxPublisher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,6 +31,7 @@ class AfterMarketCloseJobTest {
     @Mock private ExternalStockProperties externalStockProperties;
     @Mock private AfterMarketCloseCoordinator afterMarketCloseCoordinator;
     @Mock private MarketTimeChecker marketTimeChecker;
+    @Mock private AccountCommandOutboxPublisher accountCommandOutboxPublisher;
 
     @DisplayName("휴장일이면 아무것도 하지 않는다")
     @Test
@@ -63,9 +65,11 @@ class AfterMarketCloseJobTest {
         sut.runAfterMarketCloseJob();
 
         InOrder inOrder = inOrder(marketCloseCleanupService, afterMarketCloseCoordinator,
-                accountApiClient, marketClosePublisher, afterMarketCloseLock);
+                accountCommandOutboxPublisher, accountApiClient, marketClosePublisher, afterMarketCloseLock);
         inOrder.verify(marketCloseCleanupService).cleanUp(STOCK_CODES);
         inOrder.verify(afterMarketCloseCoordinator).markDoneAndCheckLast();
+        // 정산 전에 쌓인 환불 명령을 먼저 보냄 (정산과 늦은 환불이 섞이지 않게)
+        inOrder.verify(accountCommandOutboxPublisher).drain(java.time.Duration.ofSeconds(60));
         inOrder.verify(accountApiClient).settleAll();
         inOrder.verify(marketClosePublisher).publishMarketClose("AFTER");
         inOrder.verify(afterMarketCloseLock).release();
@@ -96,6 +100,7 @@ class AfterMarketCloseJobTest {
     }
 
     private void givenRunnable() {
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "cleanupRetryDelayMillis", 0L);
         given(marketTimeChecker.isTodayHoliday()).willReturn(false);
         given(afterMarketCloseLock.acquire()).willReturn(true);
         given(externalStockProperties.getOpen()).willReturn(STOCK_CODES);
