@@ -217,3 +217,69 @@ def test_void_blocks_reuse_of_same_request(r):
     assert run(r, "reserveCashScript", ["account:u1", "ru1"], [400, TTL]) == 0
     assert int(r.hget("account:u1", "availableCash")) == 1000
     assert int(r.hget("account:u1", "reservedCash")) == 0
+
+
+# ---------------------------------------------------------------- 정산 이전 예약의 늦은 환불·무효화
+
+SETTLED_AT = 1_766_000_000_000          # 장 마감 정산 시각 (epoch ms)
+BEFORE = SETTLED_AT - 60_000            # 정산 1분 전에 잡힌 예약
+AFTER = SETTLED_AT + 60_000             # 정산 뒤(다음 거래일)에 잡힌 예약
+
+
+def test_stale_cash_refund_does_not_release_todays_reservation(r):
+    # 정산으로 예약금이 0 이 된 뒤, 오늘 새 주문이 700,105 를 예약한 상태
+    seed(r, available=299_895, reserved=700_105)
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    # 어제 예약분(500,000)의 환불이 늦게 도착
+    res = run(r, "refundCashScript", ["account:u1", "account:req:old-refund"], [500_000, TTL, BEFORE])
+    assert res == 3
+    assert int(r.hget("account:u1", "reservedCash")) == 700_105   # 오늘 예약이 풀리지 않음
+    assert int(r.hget("account:u1", "availableCash")) == 299_895
+    # 같은 요청을 다시 보내도 같은 결과 (처리 완료로 기억)
+    assert run(r, "refundCashScript", ["account:u1", "account:req:old-refund"], [500_000, TTL, BEFORE]) == 3
+
+
+def test_fresh_cash_refund_after_settlement_applies(r):
+    seed(r, available=299_895, reserved=700_105)
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    res = run(r, "refundCashScript", ["account:u1", "account:req:new-refund"], [700_105, TTL, AFTER])
+    assert res == 1
+    assert int(r.hget("account:u1", "reservedCash")) == 0
+    assert int(r.hget("account:u1", "availableCash")) == 1_000_000
+
+
+def test_refund_without_reserved_at_keeps_old_behavior(r):
+    seed(r, available=0, reserved=100)
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    assert run(r, "refundCashScript", ["account:u1", "account:req:r"], [100, TTL]) == 1
+
+
+def test_stale_stock_refund_does_not_release_todays_sell(r):
+    # 10주 중 오늘 매도 주문이 4주 예약
+    seed(r, stock={"005930": {"quantity": 10, "totalAmount": 1, "totalCostAmount": 1, "availableQuantity": 6}})
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    res = run(r, "refundStockScript", ["account:u1", "account:req:old"], [4, "005930", TTL, BEFORE])
+    assert res == 3
+    assert stocks(r)["005930"]["availableQuantity"] == 6
+
+
+def test_stale_void_marks_without_touching_balance(r):
+    seed(r, available=0, reserved=700_105)
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    r.set("account:req:old-reserve", "1")   # 정산 전 예약 성공 기록
+    res = run(r, "voidCashReservationScript",
+              ["account:u1", "account:req:old-reserve", "account:req:old-reserve:void"], [500_000, TTL, BEFORE])
+    assert res == 4
+    assert int(r.hget("account:u1", "reservedCash")) == 700_105
+    assert r.get("account:req:old-reserve") == "0"           # 같은 ID 재사용은 막음
+    assert r.get("account:req:old-reserve:void") == "1"
+
+
+def test_stale_stock_void_marks_only(r):
+    seed(r, stock={"005930": {"quantity": 10, "totalAmount": 1, "totalCostAmount": 1, "availableQuantity": 6}})
+    r.hset("account:u1", "settledAt", SETTLED_AT)
+    r.set("account:req:old", "1")
+    res = run(r, "voidStockReservationScript",
+              ["account:u1", "account:req:old", "account:req:old:void"], [4, "005930", TTL, BEFORE])
+    assert res == 4
+    assert stocks(r)["005930"]["availableQuantity"] == 6

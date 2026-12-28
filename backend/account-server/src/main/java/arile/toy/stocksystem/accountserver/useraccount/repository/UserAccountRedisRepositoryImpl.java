@@ -90,6 +90,18 @@ public class UserAccountRedisRepositoryImpl implements UserAccountRedisRepositor
         return value != null ? (String) value : "NORMAL";
     }
 
+    // Lua 환불·무효화 스크립트가 같은 해시의 settledAt 과 예약 시각을 비교함
+    @Override
+    public void markSettled(String username, long settledAtMillis) {
+        redisTemplate.opsForHash().put(key(username), "settledAt", String.valueOf(settledAtMillis));
+    }
+
+    @Override
+    public Long getSettledAt(String username) {
+        Object value = redisTemplate.opsForHash().get(key(username), "settledAt");
+        return value == null ? null : Long.parseLong(value.toString());
+    }
+
     private String key(String username) {
         return KEY_PREFIX + username;
     }

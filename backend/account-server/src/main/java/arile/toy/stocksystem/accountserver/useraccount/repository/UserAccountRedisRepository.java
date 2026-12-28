@@ -15,4 +15,10 @@ public interface UserAccountRedisRepository {
     void updateAccountAfterClose(String username, Long availableCash);
     void saveAccountStatus(String username, String accountStatus);
     String getAccountStatus(String username);
+
+    /** 장 마감 정산 시각(epoch ms) 기록 — 이 시각 이전에 잡힌 예약의 늦은 환불은 무시됨 */
+    void markSettled(String username, long settledAtMillis);
+
+    /** 마지막 정산 시각 (없으면 null) */
+    Long getSettledAt(String username);
 }
