@@ -45,8 +45,9 @@ public class AccountBalanceController {
             @PathVariable String username,
             @RequestBody ReserveCashRequest request
     ) {
-        // requestId 를 넘겨 같은 환불은 한 번만
-        boolean success = accountBalanceCommand.refundReservedCash(username, request.amount(), request.requestId());
+        // requestId 를 넘겨 같은 환불은 한 번만, 예약 시각이 마지막 정산 이전이면 잔고를 건드리지 않음
+        boolean success = accountBalanceCommand.refundReservedCash(
+                username, request.amount(), request.requestId(), request.reservedAt());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -77,7 +78,7 @@ public class AccountBalanceController {
             @RequestBody RefundStockRequest request
     ) {
         boolean success = accountBalanceCommand.refundReservedStock(
-                username, request.stockCode(), request.quantity(), request.requestId());
+                username, request.stockCode(), request.quantity(), request.requestId(), request.reservedAt());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -111,7 +112,7 @@ public class AccountBalanceController {
     ) {
         boolean success = leveragePositionApplyService.refundReservedLeverageStock(
                 username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantity(),
-                request.requestId());
+                request.requestId(), request.reservedAt());
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
     }
@@ -127,12 +128,13 @@ public class AccountBalanceController {
             @RequestBody VoidReservationRequest request
     ) {
         boolean success = switch (request.type()) {
-            case CASH -> accountBalanceCommand.voidCashReservation(username, request.amountOrZero(), request.requestId());
+            case CASH -> accountBalanceCommand.voidCashReservation(
+                    username, request.amountOrZero(), request.requestId(), request.reservedAt());
             case STOCK -> accountBalanceCommand.voidStockReservation(
-                    username, request.stockCode(), request.quantityOrZero(), request.requestId());
+                    username, request.stockCode(), request.quantityOrZero(), request.requestId(), request.reservedAt());
             case LEVERAGE_STOCK -> leveragePositionApplyService.voidLeverageStockReservation(
                     username, request.stockCode(), LeverageRatio.valueOf(request.leverageRatio()), request.quantityOrZero(),
-                    request.requestId());
+                    request.requestId(), request.reservedAt());
         };
         publishIfSuccess(username, success);
         return BalanceCommandResponse.of(success);
