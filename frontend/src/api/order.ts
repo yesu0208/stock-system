@@ -8,6 +8,8 @@ export interface PlaceOrderRequest {
     orderQuantity: number
     leverageRatio: LeverageRatio | null
     orderExecutionType: OrderExecutionType
+    /** 주문 요청 ID: 같은 값으로 다시 보내도 주문은 하나만 생김 */
+    clientOrderId?: string
 }
 
 export async function placeOrder(req: PlaceOrderRequest): Promise<OrderResponse> {
