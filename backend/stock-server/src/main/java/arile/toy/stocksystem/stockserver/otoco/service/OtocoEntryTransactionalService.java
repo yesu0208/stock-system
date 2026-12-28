@@ -9,7 +9,7 @@ import arile.toy.stocksystem.stockserver.otoco.entity.OtocoEntity;
 import arile.toy.stocksystem.stockserver.otoco.event.publisher.OtocoResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,7 +24,7 @@ public class OtocoEntryTransactionalService {
     private final OrderService orderService;
     private final StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
     private final OtocoResponseEventPublisher otocoResponseEventPublisher;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 보상 환불은 outbox 로
     private final ReserveAmountCalculator reserveAmountCalculator;
 
     @Transactional
@@ -66,20 +66,16 @@ public class OtocoEntryTransactionalService {
 
     private void compensateFailedEntry(OtocoEntity entity) {
 
-        // 롤백 가능한 DB 작업을 먼저 확정한 뒤 되돌릴 수 없는 환불 수행
         entity.changeStatus(OtocoStatus.CANCELED);
         otocoRepository.saveAndFlush(entity);
 
         long orderAmount = (long) entity.getEntryTriggerPrice() * entity.getOrderQuantity();
         long refundAmount = reserveAmountCalculator.calculateReserveAmount(entity.getLeverageRatio(), orderAmount);
 
-        boolean refunded = accountApiClient.refundReservedCash(entity.getUsername(), refundAmount);
-
-        if (!refunded) {
-            log.error("CRITICAL: Otoco entry trigger compensation refund FAILED. " +
-                            "Manual intervention required. otocoId={}, username={}",
-                    entity.getOtocoId(), entity.getUsername());
-        }
+        // CANCELED 변경과 같은 트랜잭션에서 환불 명령을 기록 (같이 커밋·같이 롤백)
+        // HTTP 로 바로 환불하면 실패 시 'CRITICAL' 로그만 남고 예약금이 묶인다 → outbox 로 기록
+        accountCommandRecorder.recordRefundCash("otoco:" + entity.getOtocoId() + ":entry-refund",
+                entity.getUsername(), refundAmount);
 
         try {
             stockServerOtocoResponseRepository.delete(entity.getUsername(), entity.getOtocoId());

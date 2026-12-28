@@ -10,6 +10,7 @@ import arile.toy.stocksystem.stockserver.otoco.registry.OtocoEntryBookRegistry;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,12 +41,13 @@ class OtocoServiceTest {
     @Mock private OtocoResponseEventPublisher otocoResponseEventPublisher;
     @Mock private StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
     @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @DisplayName("진입가 기준 금액+수수료를 예약하고 저장·진입 북 등록·응답 저장·발행한다")
     @Test
     void givenValid_whenRegistering_thenReservesAndRegisters() {
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         sut.registerOtoco(request(OtocoExitMode.PCT, null, 5.0, OtocoExitMode.PCT, null, 3.0, null));
@@ -66,12 +68,12 @@ class OtocoServiceTest {
     @DisplayName("레버리지면 증거금+수수료를 예약한다")
     @Test
     void givenLeverage_whenRegistering_thenReservesMargin() {
-        given(accountApiClient.reserveCash("user", 350_105L)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(350_105L), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         sut.registerOtoco(request(OtocoExitMode.PRICE, 73_500, null, OtocoExitMode.PRICE, 67_900, null, LeverageRatio.X2));
 
-        then(accountApiClient).should().reserveCash("user", 350_105L);
+        then(accountApiClient).should().reserveCash(eq("user"), eq(350_105L), anyString());
     }
 
     @DisplayName("익절가가 진입가 이하이거나 손절가가 진입가 이상이면 예약 없이 에러를 발행한다")
@@ -92,7 +94,7 @@ class OtocoServiceTest {
     @Test
     void givenReserveFails_whenRegistering_thenPublishesError() {
         var request = request(OtocoExitMode.PRICE, 73_500, null, OtocoExitMode.PRICE, 67_900, null, null);
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(false);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(false);
 
         sut.registerOtoco(request);
 
@@ -104,7 +106,7 @@ class OtocoServiceTest {
     @Test
     void givenBookFails_whenRegistering_thenCancelsAndRefunds() {
         var request = request(OtocoExitMode.PRICE, 73_500, null, OtocoExitMode.PRICE, 67_900, null, null);
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(true);
         givenSaveAssignsId();
         willThrow(new IllegalStateException("book error")).given(otocoEntryBookRegistry).register(any());
 
@@ -114,14 +116,14 @@ class OtocoServiceTest {
         then(otocoRepository).should(times(2)).save(captor.capture());
         assertThat(captor.getValue().getOtocoStatus()).isEqualTo(OtocoStatus.CANCELED);
         then(otocoEntryBookRegistry).should().remove("005930", 1L);
-        then(accountApiClient).should().refundReservedCash("user", SPOT_RESERVE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
         then(otocoResponseEventPublisher).should().publishError(request, OtocoResultCode.INTERNAL_ERROR);
     }
 
     @DisplayName("무효화 저장까지 실패하면 원래 예외에 첨부하고 환불은 진행한다")
     @Test
     void givenCancelSaveFails_whenRegistering_thenSuppressed() {
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(true);
         given(otocoRepository.save(any(OtocoEntity.class)))
                 .willAnswer(invocation -> {
                     OtocoEntity entity = invocation.getArgument(0);
@@ -137,13 +139,13 @@ class OtocoServiceTest {
                 .satisfies(e -> assertThat(e.getSuppressed()).singleElement()
                         .extracting(Throwable::getMessage).isEqualTo("cancel save error"));
 
-        then(accountApiClient).should().refundReservedCash("user", SPOT_RESERVE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
     }
 
     @DisplayName("저장 자체가 실패하면 무효화 없이 환불만 하고 다시 던진다")
     @Test
     void givenSaveFails_whenRegistering_thenRefundsOnly() {
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(true);
         given(otocoRepository.save(any())).willThrow(new IllegalStateException("db error"));
 
         assertThatThrownBy(() -> sut.registerOtoco(
@@ -151,20 +153,20 @@ class OtocoServiceTest {
                 .hasMessage("db error");
 
         then(otocoEntryBookRegistry).shouldHaveNoInteractions();
-        then(accountApiClient).should().refundReservedCash("user", SPOT_RESERVE);
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
     }
 
     @DisplayName("등록 후 응답 캐시 저장이 실패해도 예외 없이 발행한다 (재시도로 인한 중복 등록 방지)")
     @Test
     void givenResponseSaveFails_whenRegistering_thenDoesNotThrow() {
-        given(accountApiClient.reserveCash("user", SPOT_RESERVE)).willReturn(true);
+        given(accountApiClient.reserveCash(eq("user"), eq(SPOT_RESERVE), anyString())).willReturn(true);
         givenSaveAssignsId();
         willThrow(new IllegalStateException("redis down")).given(stockServerOtocoResponseRepository).save(any());
 
         sut.registerOtoco(request(OtocoExitMode.PRICE, 73_500, null, OtocoExitMode.PRICE, 67_900, null, null));
 
         then(otocoResponseEventPublisher).should().publish(any());
-        then(accountApiClient).should(never()).refundReservedCash(anyString(), anyLong());
+        then(accountCommandRecorder).shouldHaveNoInteractions();
     }
 
     @DisplayName("조회 메서드는 저장소에 위임한다")

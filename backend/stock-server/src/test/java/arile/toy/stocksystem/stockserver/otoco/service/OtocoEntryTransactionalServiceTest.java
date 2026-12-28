@@ -11,7 +11,7 @@ import arile.toy.stocksystem.stockserver.otoco.entity.OtocoEntity;
 import arile.toy.stocksystem.stockserver.otoco.event.publisher.OtocoResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,7 +38,7 @@ class OtocoEntryTransactionalServiceTest {
     @Mock private OrderService orderService;
     @Mock private StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
     @Mock private OtocoResponseEventPublisher otocoResponseEventPublisher;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 보상 환불은 같은 트랜잭션의 outbox 기록
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
     @DisplayName("WAITING_ENTRY가 아니면 아무것도 하지 않는다")
@@ -74,7 +74,7 @@ class OtocoEntryTransactionalServiceTest {
         then(otocoRepository).should().save(entity);
         then(stockServerOtocoResponseRepository).should().update(eq("user"), eq(1L), any());
         then(otocoResponseEventPublisher).should().publishEntryTriggered(any());
-        then(accountApiClient).shouldHaveNoInteractions();
+        then(accountCommandRecorder).shouldHaveNoInteractions();
     }
 
     @DisplayName("주문 등록 후 응답 갱신이 실패해도 예외 없이 발행한다")
@@ -99,7 +99,7 @@ class OtocoEntryTransactionalServiceTest {
         assertThatThrownBy(() -> sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY)))
                 .hasMessage("order error");
 
-        then(accountApiClient).shouldHaveNoInteractions();
+        then(accountCommandRecorder).shouldHaveNoInteractions();
         then(otocoRepository).should(never()).save(any());
         assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.WAITING_ENTRY);
     }
@@ -108,28 +108,41 @@ class OtocoEntryTransactionalServiceTest {
     @Test
     void givenOrderNull_whenTriggering_thenCompensatesInOrder() {
         OtocoEntity entity = givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.X2);
-        given(accountApiClient.refundReservedCash("user", 350_105L)).willReturn(true);
 
         sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY));
 
-        InOrder inOrder = inOrder(otocoRepository, accountApiClient, stockServerOtocoResponseRepository, otocoResponseEventPublisher);
+        InOrder inOrder = inOrder(otocoRepository, accountCommandRecorder, stockServerOtocoResponseRepository, otocoResponseEventPublisher);
         inOrder.verify(otocoRepository).saveAndFlush(entity);
-        inOrder.verify(accountApiClient).refundReservedCash("user", 350_105L);
+        inOrder.verify(accountCommandRecorder).recordRefundCash("otoco:1:entry-refund", "user", 350_105L);
         inOrder.verify(stockServerOtocoResponseRepository).delete("user", 1L);
         inOrder.verify(otocoResponseEventPublisher).publishEntryFailed(any(), eq(OtocoResultCode.ENTRY_FAILED));
         assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.CANCELED);
     }
 
-    @DisplayName("보상 중 환불·응답 삭제가 실패해도 실패 이벤트는 발행한다")
+    @DisplayName("보상 중 응답 삭제가 실패해도 실패 이벤트는 발행한다")
     @Test
-    void givenCompensationPartsFail_whenTriggering_thenStillPublishesFailure() {
+    void givenCompensationDeleteFails_whenTriggering_thenStillPublishesFailure() {
         givenEntity(OtocoStatus.WAITING_ENTRY);
-        given(accountApiClient.refundReservedCash("user", 700_105L)).willReturn(false);
         willThrow(new IllegalStateException("redis down")).given(stockServerOtocoResponseRepository).delete("user", 1L);
 
         sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY));
 
+        then(accountCommandRecorder).should().recordRefundCash("otoco:1:entry-refund", "user", 700_105L);
         then(otocoResponseEventPublisher).should().publishEntryFailed(any(), eq(OtocoResultCode.ENTRY_FAILED));
+    }
+
+    // 환불 명령은 CANCELED 변경과 같은 트랜잭션 → 기록이 실패하면 함께 롤백되어 다음 틱에 다시 시도
+    @DisplayName("보상 환불 기록이 실패하면 예외를 던져 CANCELED 변경까지 롤백되게 하고 실패 이벤트는 보내지 않는다")
+    @Test
+    void givenRefundRecordFails_whenTriggering_thenRethrowsForRollback() {
+        givenEntity(OtocoStatus.WAITING_ENTRY);
+        willThrow(new IllegalStateException("outbox insert failed"))
+                .given(accountCommandRecorder).recordRefundCash("otoco:1:entry-refund", "user", 700_105L);
+
+        assertThatThrownBy(() -> sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY)))
+                .hasMessage("outbox insert failed");
+
+        then(otocoResponseEventPublisher).should(never()).publishEntryFailed(any(), any());
     }
 
     private OtocoEntity givenEntity(OtocoStatus status) {

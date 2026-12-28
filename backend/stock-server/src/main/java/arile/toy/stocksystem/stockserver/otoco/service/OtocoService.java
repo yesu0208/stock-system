@@ -12,6 +12,7 @@ import arile.toy.stocksystem.stockserver.otoco.registry.OtocoEntryBookRegistry;
 import arile.toy.stocksystem.stockserver.otoco.repository.OtocoRepository;
 import arile.toy.stocksystem.stockserver.otoco.repository.StockServerOtocoResponseRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,7 @@ public class OtocoService {
     private final StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
     private final AccountApiClient accountApiClient;
     private final ReserveAmountCalculator reserveAmountCalculator;
+    private final AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화
 
     public void registerOtoco(StockServerOtocoRequestEvent request) {
 
@@ -53,7 +55,10 @@ public class OtocoService {
         long orderAmount = (long) request.entryTriggerPrice() * request.orderQuantity();
         long reserveAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
-        boolean reserved = accountApiClient.reserveCash(request.username(), reserveAmount);
+        // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
+        String reserveRequestId = AccountApiClient.newRequestId("otoco-reserve");
+
+        boolean reserved = accountApiClient.reserveCash(request.username(), reserveAmount, reserveRequestId);
         if (!reserved) {
             otocoResponseEventPublisher.publishError(request, OtocoResultCode.INSUFFICIENT_BALANCE);
             return;
@@ -85,7 +90,8 @@ public class OtocoService {
                 }
             }
 
-            accountApiClient.refundReservedCash(request.username(), reserveAmount);
+            // 예약 무효화를 outbox 에 기록
+            accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
             otocoResponseEventPublisher.publishError(request, OtocoResultCode.INTERNAL_ERROR);
             throw e;
         }
