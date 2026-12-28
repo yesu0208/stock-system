@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.bffserver.user.service;
 
+import arile.toy.stocksystem.bffserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.bffserver.exception.user.NicknameAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.PasswordMismatchException;
 import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException;
@@ -8,9 +9,9 @@ import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepositor
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
-import arile.toy.stocksystem.bffserver.user.event.UserCreatedEvent;
-import arile.toy.stocksystem.bffserver.user.event.publisher.UserCreatedEventPublisher;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
+import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxEntity;
+import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxRepository;
 import arile.toy.stocksystem.bffserver.user.repository.UserRepository;
 import arile.toy.stocksystem.bffserver.user.storage.ProfileImageStorage;
 import jakarta.servlet.http.Cookie;
@@ -34,7 +35,7 @@ public class UserService implements UserDetailsService {
     private final UserRepository userRepository;
     private final BCryptPasswordEncoder bCryptPasswordEncoder;
     private final JwtService jwtService;
-    private final UserCreatedEventPublisher userCreatedEventPublisher;
+    private final UserEventOutboxRepository userEventOutboxRepository;   // 가입 이벤트는 outbox 로
     private final RefreshTokenRepository refreshTokenRepository;
     private final ProfileImageStorage profileImageStorage;
     private final SlackNotifier slackNotifier;
@@ -50,6 +51,8 @@ public class UserService implements UserDetailsService {
         return UserDto.fromEntity(userEntity);
     }
 
+    // 회원 저장과 가입 이벤트 기록을 한 트랜잭션으로 (저장 후 바로 발행하면 발행 실패 시 계좌 없는 회원이 생긴다)
+    @Transactional
     public UserDto signUp(UserSignUpRequest userSignUpRequest) {
         userRepository.findByUsername(userSignUpRequest.username())
                 .ifPresent(userEntity -> {
@@ -68,13 +71,12 @@ public class UserService implements UserDetailsService {
                 )
         );
 
-        userCreatedEventPublisher.publishUserCreatedEvent(UserCreatedEvent.of(userEntity.getUsername()));
+        // 같은 트랜잭션에 이벤트를 기록 → 커밋되면 UserEventOutboxPublisher 가 발행될 때까지 재시도
+        userEventOutboxRepository.save(UserEventOutboxEntity.userCreated(userEntity.getUsername()));
 
-        try {
-            slackNotifier.notifySignUp(userEntity.getUsername(), userEntity.getNickname(), userEntity.getCreatedDateTime());
-        } catch (Exception e) {
-            log.warn("회원가입 Slack 알림 전송 실패. username={}", userEntity.getUsername(), e);
-        }
+        // Slack 알림은 커밋된 뒤에 (트랜잭션을 외부 HTTP 응답까지 붙잡지 않게)
+        AfterCommit.run("sign-up slack " + userEntity.getUsername(), () ->
+                slackNotifier.notifySignUp(userEntity.getUsername(), userEntity.getNickname(), userEntity.getCreatedDateTime()));
 
         return UserDto.fromEntity(userEntity);
     }
