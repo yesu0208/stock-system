@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -129,6 +130,7 @@ class UserAccountServiceTest {
         private void verifySyncedTo(long balance, String status) {
             verify(userAccountRedisRepository).updateAccountAfterClose(USERNAME, balance);
             verify(userAccountRedisRepository).saveAccountStatus(USERNAME, status);
+            verify(userAccountRedisRepository).markSettled(eq(USERNAME), anyLong());
             verify(accountUpdateEventPublisher).publish(USERNAME);
         }
 
@@ -157,6 +159,8 @@ class UserAccountServiceTest {
             userAccountService.settleAccounts(Set.of(USERNAME));
 
             verifyNotSynced();
+            // 맞아 있어도 정산 시각은 기록 (이 시각 이전 예약의 늦은 환불을 무시하는 기준)
+            verify(userAccountRedisRepository).markSettled(eq(USERNAME), anyLong());
         }
 
         @Test

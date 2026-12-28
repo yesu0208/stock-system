@@ -78,6 +78,8 @@ public class UserAccountService {
     public void settleAccounts(Set<String> usernames) {
 
         int mismatched = 0;
+        // 정산 시작 시각: 이 시각 이전에 잡힌 예약은 이번 정산으로 풀리므로, 늦게 도착한 그 환불은 무시됨
+        long settledAt = System.currentTimeMillis();
 
         for (String username : usernames) {
             Optional<UserAccountEntity> optionalAccount = userAccountRepository.findByUsername(username);
@@ -102,6 +104,7 @@ public class UserAccountService {
 
                 if (redisAvailable == dbBalance && redisReserved == 0 && dbStatus.equals(redisAccount.accountStatus())) {
                     log.info("Redis balance in sync for user {}", username);
+                    userAccountRedisRepository.markSettled(username, settledAt);
                     continue;
                 }
 
@@ -112,6 +115,7 @@ public class UserAccountService {
             // available = DB balance, reserved = 0 (stocks 필드는 건드리지 않음)
             userAccountRedisRepository.updateAccountAfterClose(username, dbBalance);
             userAccountRedisRepository.saveAccountStatus(username, dbStatus);
+            userAccountRedisRepository.markSettled(username, settledAt);
             accountUpdateEventPublisher.publish(username);
             mismatched++;
         }
