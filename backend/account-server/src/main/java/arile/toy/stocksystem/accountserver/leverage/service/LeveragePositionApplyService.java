@@ -14,6 +14,10 @@ import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalance
 import arile.toy.stocksystem.accountserver.useraccount.repository.ProcessedRequestRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.trade.dto.TradeSettlement;
+import arile.toy.stocksystem.accountserver.trade.service.TradeExecutionApplyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -35,6 +39,7 @@ public class LeveragePositionApplyService {
     private final TradeCostCalculator tradeCostCalculator;
     private final UserAccountRedisRepository userAccountRedisRepository;   // NEGATIVE 상태 동기화
     private final ProcessedRequestRepository processedRequestRepository;   // 요청 결과 기록
+    private final CashLedgerRecorder cashLedgerRecorder;                   // 현금 원장
 
     /**
      * 레버리지 매수 체결 반영.
@@ -42,7 +47,7 @@ public class LeveragePositionApplyService {
      * 매수 주문 시 이미 reserveCash로 증거금만 예약되어 있었으므로, 여기서는 그 예약분을 실제 확정 차감한다.
      */
     @Transactional
-    public void applyLeverageBuy(TradeExecutedEvent event, LeverageRatio leverageRatio) {
+    public TradeSettlement applyLeverageBuy(TradeExecutedEvent event, LeverageRatio leverageRatio) {
 
         int executable = event.tradeQuantity();
         long tradeAmount = (long) event.tradePrice() * executable;
@@ -68,6 +73,12 @@ public class LeveragePositionApplyService {
             throw new IllegalStateException(
                     "DB/Redis balance inconsistency detected during leverage trade apply.");
         }
+
+        // 원장: 증거금(−)·수수료(−) (대출금은 계좌 현금이 아니므로 남기지 않음)
+        cashLedgerRecorder.entries(event.username(), account.getBalance(), TradeExecutionApplyService.ledgerRefId(event))
+                .add(LedgerRefType.TRADE, -tradeMarginAmount)
+                .add(LedgerRefType.FEE, -feeActual)
+                .save();
 
         account.setBalance(account.getBalance() - tradeMarginAmount - feeActual);
         userAccountRepository.save(account);
@@ -97,6 +108,7 @@ public class LeveragePositionApplyService {
 
         log.info("Leverage buy applied. username={}, stockCode={}, leverageRatio={}, tradeAmount={}, marginCharged={}, feeCharged={}",
                 event.username(), event.stockCode(), leverageRatio, tradeAmount, tradeMarginAmount, feeActual);
+        return TradeSettlement.buy(tradeAmount, feeActual);
     }
 
     /**
@@ -104,7 +116,7 @@ public class LeveragePositionApplyService {
      * 매도 대금에서 대출금 비례 상환분을 먼저 차감하고, 나머지(순수익)만 계좌 현금으로 반환한다.
      */
     @Transactional
-    public void applyLeverageSell(TradeExecutedEvent event, LeverageRatio leverageRatio) {
+    public TradeSettlement applyLeverageSell(TradeExecutedEvent event, LeverageRatio leverageRatio) {
 
         int executable = event.tradeQuantity();
         long tradeAmount = (long) event.tradePrice() * executable; // 매도 대금
@@ -129,7 +141,9 @@ public class LeveragePositionApplyService {
 
         boolean isFullLiquidation = position.getQuantity() == executable;
 
+        long costBefore = position.getCostAmount();   // 실현손익 계산용
         long repaidLoanAmount = position.reduceBySell(executable);
+        long soldCostAmount = costBefore - position.getCostAmount();
         if (isFullLiquidation) {
             repaidLoanAmount += position.getLoanAmount();
             position.setLoanAmount(0L);
@@ -137,6 +151,13 @@ public class LeveragePositionApplyService {
 
         // 매도 대금 중 대출 상환분을 제외한 나머지가 유저에게 귀속되는 순수익
         long netProceeds = tradeAmount - repaidLoanAmount - totalCost; // 수수료+세금도 차감
+
+        // 원장: (대금 − 상환 대출금)(+)·수수료(−)·세금(−)
+        cashLedgerRecorder.entries(event.username(), account.getBalance(), TradeExecutionApplyService.ledgerRefId(event))
+                .add(LedgerRefType.TRADE, tradeAmount - repaidLoanAmount)
+                .add(LedgerRefType.FEE, -fee)
+                .add(LedgerRefType.TAX, -tax)
+                .save();
 
         account.setBalance(account.getBalance() + netProceeds);
 
@@ -175,6 +196,7 @@ public class LeveragePositionApplyService {
                         "repaidLoan={}, feeAndTax={}, netProceeds={}, positionRemaining={}",
                 event.username(), event.stockCode(), leverageRatio, tradeAmount, repaidLoanAmount, totalCost, netProceeds,
                 position.getQuantity());
+        return TradeSettlement.sell(tradeAmount, fee, tax, soldCostAmount);
     }
 
     /** 매도 주문 접수 시 availableQuantity만 선차감 (체결 전 예약) — reserveLeverageStock에서 호출 */

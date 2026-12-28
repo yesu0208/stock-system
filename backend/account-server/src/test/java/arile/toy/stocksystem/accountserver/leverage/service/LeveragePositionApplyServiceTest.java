@@ -14,6 +14,9 @@ import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalance
 import arile.toy.stocksystem.accountserver.useraccount.repository.ProcessedRequestRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.Optional;
@@ -41,6 +45,9 @@ class LeveragePositionApplyServiceTest {
     private static final String STOCK_CODE = "005930";
     private static final LeverageRatio RATIO = LeverageRatio.X2; // 증거금 50%, 대출 50%
 
+    // 현금 원장: 실제 기록기 + 저장소 mock (저장된 줄을 확인)
+    @Mock private CashLedgerRepository cashLedgerRepository;
+
     @Mock private UserAccountRepository userAccountRepository;
     @Mock private LeveragePositionRepository leveragePositionRepository;
     @Mock private LeveragePositionRedisSyncer redisSyncer;
@@ -52,6 +59,12 @@ class LeveragePositionApplyServiceTest {
 
     @InjectMocks
     private LeveragePositionApplyService service;
+
+    @BeforeEach
+    void setUpLedger() {
+        ReflectionTestUtils.setField(service, "cashLedgerRecorder",
+                new CashLedgerRecorder(cashLedgerRepository));
+    }
 
     // 체결별 Redis '반영 완료' 키 (fixture 의 tradeId = 1)
     private static final String TRADE_KEY = "account:applied:trade:" + STOCK_CODE + ":1";
