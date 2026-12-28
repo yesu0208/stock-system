@@ -14,7 +14,8 @@ import arile.toy.stocksystem.stockserver.autoorder.repository.StockServerAutoOrd
 import arile.toy.stocksystem.stockserver.autoorder.service.AutoOrderService;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import arile.toy.stocksystem.stockserver.order.service.ReserveAmountCalculator;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -30,7 +31,7 @@ public class AutoCancelService {
     private final AutoOrderQueueRegistry autoOrderQueueRegistry;
     private final AutoCancelResponseEventPublisher autoCancelResponseEventPublisher;
     private final StockServerAutoOrderResponseRepository stockServerAutoOrderResponseRepository;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 로
     private final ReserveAmountCalculator reserveAmountCalculator;
 
     @Transactional
@@ -61,7 +62,6 @@ public class AutoCancelService {
 
                 try {
                     cancelInternal(autoOrderEntity);
-                    publishSuccess(autoOrderEntity);
 
                 } catch (Exception e) {
 
@@ -90,18 +90,13 @@ public class AutoCancelService {
 
         var autoOrderEntity = result.autoOrderEntity();
 
-        try {
-            cancelInternal(autoOrderEntity);
-            publishSuccess(autoOrderEntity);
-        } catch (Exception e) {
-            log.error("Force auto cancel failed. autoOrderId={}", autoOrderId, e);
-        }
+        // 예외를 삼키지 않음 (환불은 outbox 기록 → 실패는 DB 오류뿐, 롤백돼야 ACTIVE 로 남음)
+        cancelInternal(autoOrderEntity);
     }
 
     /**
-     * 실행 순서 주의: 되돌릴 수 있는 DB 작업 -> 되돌릴 수 없는 외부 환불 -> 메모리 대기열 제거.
-     * 환불 이후 단계에서 예외가 나 트랜잭션이 롤백되면, 자동주문은 ACTIVE로 돌아가는데 돈은 이미 환불된 상태가 되고
-     * 재시도 시 한 번 더 환불됨. 따라서 실패할 수 있는 DB 작업은 환불 전에 끝냄.
+     * 같은 트랜잭션: 취소 기록 → 환불 명령 outbox 기록 / 커밋된 뒤: 메모리 대기열 제거 → 취소 결과 응답
+     * (트랜잭션 안에서 HTTP 로 환불하면 자동주문 행 잠금을 HTTP 응답까지 쥐어, 같은 자동주문을 발동하려는 시세 스레드가 멈춘다)
      */
     private void cancelInternal(AutoOrderEntity autoOrderEntity) {
 
@@ -109,49 +104,40 @@ public class AutoCancelService {
                 AutoCancelEntity.of(autoOrderEntity.getAutoOrderId())
         );
 
-        refund(autoOrderEntity);
+        recordRefund(autoOrderEntity);
 
-        // 환불까지 끝난 뒤에 대기열에서 제거 (환불 실패로 롤백되면 자동주문은 대기열에 그대로 남아 있어야 함)
-        autoOrderQueueRegistry.autoOrderCancel(
-                autoOrderEntity.getAutoOrderId(),
-                autoOrderEntity.getStockCode()
-        );
+        AfterCommit.run("auto order cancel " + autoOrderEntity.getAutoOrderId(), () -> {
+            // 취소는 이미 커밋됨: 대기열 제거가 실패해도 성공 응답은 보냄 (발동 시 상태가 CANCELED 라 주문되지 않음)
+            try {
+                autoOrderQueueRegistry.autoOrderCancel(
+                        autoOrderEntity.getAutoOrderId(),
+                        autoOrderEntity.getStockCode()
+                );
+            } catch (Exception e) {
+                log.error("Auto order queue remove failed after cancel commit. autoOrderId={}",
+                        autoOrderEntity.getAutoOrderId(), e);
+            }
+            publishSuccess(autoOrderEntity);
+        });
     }
 
-    private void refund(AutoOrderEntity autoOrderEntity) {
+    // HTTP 환불 대신 outbox 기록 (requestId = 자동주문별 고정)
+    private void recordRefund(AutoOrderEntity autoOrderEntity) {
 
-        boolean refunded;
         LeverageRatio leverageRatio = autoOrderEntity.getLeverageRatio();
+        String requestId = "auto:" + autoOrderEntity.getAutoOrderId() + ":cancel-refund";
 
         if (autoOrderEntity.getAutoOrderType() == AutoOrderType.BUY) {
 
             long orderAmount = (long) autoOrderEntity.getOrderPrice() * autoOrderEntity.getOrderQuantity();
             long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
-            refunded = accountApiClient.refundReservedCash(autoOrderEntity.getUsername(), refundAmount);
-
-            if (!refunded) {
-                log.error("Redis cash refund failed. autoOrderId={}, username={}",
-                        autoOrderEntity.getAutoOrderId(),
-                        autoOrderEntity.getUsername());
-
-                throw new IllegalStateException("Cash refund failed");
-            }
+            accountCommandRecorder.recordRefundCash(requestId, autoOrderEntity.getUsername(), refundAmount);
 
         } else {
 
-            refunded = leverageRatio.isSpot()
-                    ? accountApiClient.refundReservedStock(autoOrderEntity.getUsername(), autoOrderEntity.getStockCode(), autoOrderEntity.getOrderQuantity())
-                    : accountApiClient.refundReservedLeverageStock(autoOrderEntity.getUsername(), autoOrderEntity.getStockCode(),
-                    leverageRatio.name(), autoOrderEntity.getOrderQuantity());
-
-            if (!refunded) {
-                log.error("Redis stock refund failed. autoOrderId={}, username={}",
-                        autoOrderEntity.getAutoOrderId(),
-                        autoOrderEntity.getUsername());
-
-                throw new IllegalStateException("Stock refund failed");
-            }
+            accountCommandRecorder.recordRefundStock(requestId, autoOrderEntity.getUsername(),
+                    autoOrderEntity.getStockCode(), leverageRatio, autoOrderEntity.getOrderQuantity());
         }
     }
 

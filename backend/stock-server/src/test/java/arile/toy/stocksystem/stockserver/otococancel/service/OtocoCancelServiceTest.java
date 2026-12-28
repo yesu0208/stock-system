@@ -15,7 +15,7 @@ import arile.toy.stocksystem.stockserver.otococancel.event.OtocoCancelRequestEve
 import arile.toy.stocksystem.stockserver.otococancel.event.OtocoCancelResponseEvent;
 import arile.toy.stocksystem.stockserver.otococancel.event.publisher.OtocoCancelResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otococancel.repository.OtocoCancelRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -43,13 +43,16 @@ class OtocoCancelServiceTest {
 
     @InjectMocks private OtocoCancelService sut;
 
+    // OTOCO 별로 고정된 환불 요청 ID (fixture 의 ID = 1)
+    private static final String REFUND_ID = "otoco:1:cancel-refund";
+
     @Mock private OtocoRepository otocoRepository;
     @Mock private OtocoCancelRepository otocoCancelRepository;
     @Mock private OtocoEntryBookRegistry otocoEntryBookRegistry;
     @Mock private OtocoExitBookRegistry otocoExitBookRegistry;
     @Mock private OtocoCancelResponseEventPublisher otocoCancelResponseEventPublisher;
     @Mock private StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
-    @Mock private AccountApiClient accountApiClient;
+    @Mock private AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 기록
     @Mock private CancelService cancelService;
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
 
@@ -68,7 +71,7 @@ class OtocoCancelServiceTest {
 
             assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.WAITING_ENTRY);
             then(otocoCancelResponseEventPublisher).shouldHaveNoInteractions();
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
         }
 
         @DisplayName("OTOCO가 없으면 예외를 던진다")
@@ -101,15 +104,14 @@ class OtocoCancelServiceTest {
         void givenWaitingEntry_whenCanceling_thenSavesRefundsRemoves() {
             OtocoEntity entity = givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.X2);
             // 700,000 × 0.5 + 수수료 105
-            given(accountApiClient.refundReservedCash("user", 350_105L)).willReturn(true);
 
             sut.registerCancel(request());
 
-            InOrder inOrder = inOrder(otocoRepository, otocoCancelRepository, accountApiClient, otocoEntryBookRegistry,
+            InOrder inOrder = inOrder(otocoRepository, otocoCancelRepository, accountCommandRecorder, otocoEntryBookRegistry,
                     stockServerOtocoResponseRepository, otocoCancelResponseEventPublisher);
             inOrder.verify(otocoRepository).save(entity);
             inOrder.verify(otocoCancelRepository).saveAndFlush(argThat(c -> c.getOtocoId().equals(1L)));
-            inOrder.verify(accountApiClient).refundReservedCash("user", 350_105L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 350_105L);
             inOrder.verify(otocoEntryBookRegistry).remove("005930", 1L);
             inOrder.verify(stockServerOtocoResponseRepository).delete("user", 1L);
             inOrder.verify(otocoCancelResponseEventPublisher).publish(argThat(OtocoCancelResponseEvent::success));
@@ -127,7 +129,7 @@ class OtocoCancelServiceTest {
             InOrder inOrder = inOrder(otocoCancelRepository, cancelService);
             inOrder.verify(otocoCancelRepository).saveAndFlush(any());
             inOrder.verify(cancelService).forceCancel(100L);
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(otocoCancelResponseEventPublisher).should().publish(argThat(OtocoCancelResponseEvent::success));
             assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.CANCELED);
         }
@@ -139,7 +141,7 @@ class OtocoCancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(otocoExitBookRegistry).should().remove("005930", 1L);
             then(otocoCancelRepository).should().saveAndFlush(any());
             then(otocoCancelResponseEventPublisher).should().publish(argThat(OtocoCancelResponseEvent::success));
@@ -154,19 +156,19 @@ class OtocoCancelServiceTest {
 
             assertThatThrownBy(() -> sut.registerCancel(request())).hasMessage("db error");
 
-            then(accountApiClient).shouldHaveNoInteractions();
+            then(accountCommandRecorder).shouldHaveNoInteractions();
             then(otocoEntryBookRegistry).shouldHaveNoInteractions();
             then(otocoCancelResponseEventPublisher).should().publish(argThat(e ->
                     !e.success() && e.errorCode() == OtocoCancelErrorCode.INTERNAL_ERROR));
         }
 
-        @DisplayName("환불이 실패하면 북에서 제거하지 않고 에러 발행 후 예외를 다시 던진다")
+        @DisplayName("환불 명령 기록이 실패하면 북에서 제거하지 않고 에러 발행 후 예외를 다시 던진다")
         @Test
         void givenRefundFails_whenCanceling_thenRethrows() {
             givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT);
-            given(accountApiClient.refundReservedCash("user", 700_105L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 700_105L);
 
-            assertThatThrownBy(() -> sut.registerCancel(request())).hasMessage("Cash refund failed");
+            assertThatThrownBy(() -> sut.registerCancel(request())).hasMessage("outbox insert failed");
 
             then(otocoEntryBookRegistry).shouldHaveNoInteractions();
             then(stockServerOtocoResponseRepository).shouldHaveNoInteractions();
@@ -178,7 +180,6 @@ class OtocoCancelServiceTest {
         @Test
         void givenPostRefundFails_whenCanceling_thenStillSucceeds() {
             givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT);
-            given(accountApiClient.refundReservedCash("user", 700_105L)).willReturn(true);
             willThrow(new IllegalStateException("book error")).given(otocoEntryBookRegistry).remove("005930", 1L);
             willThrow(new IllegalStateException("redis down")).given(stockServerOtocoResponseRepository).delete("user", 1L);
 
@@ -216,14 +217,16 @@ class OtocoCancelServiceTest {
             then(otocoCancelResponseEventPublisher).should().publish(argThat(OtocoCancelResponseEvent::success));
         }
 
-        @DisplayName("환불이 실패해도 예외를 던지지 않는다 (장 마감 정산에서 예약 해제)")
+        // 레버리지 수량은 정산에서 풀리지 않으므로 실패를 삼키지 않는다. 환불은 outbox 기록
+        @DisplayName("환불 명령 기록이 실패하면 예외를 던져 상태 변경까지 롤백되게 한다")
         @Test
-        void givenRefundFails_whenForceCanceling_thenSwallows() {
+        void givenRefundFails_whenForceCanceling_thenRethrows() {
             givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT);
-            given(accountApiClient.refundReservedCash("user", 700_105L)).willReturn(false);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 700_105L);
 
-            sut.forceCancelOtoco(1L);
+            assertThatThrownBy(() -> sut.forceCancelOtoco(1L)).isInstanceOf(IllegalStateException.class);
 
+            then(otocoEntryBookRegistry).shouldHaveNoInteractions();
             then(otocoCancelResponseEventPublisher).shouldHaveNoInteractions();
         }
     }

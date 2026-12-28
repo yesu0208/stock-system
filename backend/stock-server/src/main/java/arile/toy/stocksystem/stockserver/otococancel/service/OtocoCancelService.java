@@ -15,7 +15,8 @@ import arile.toy.stocksystem.stockserver.otococancel.event.OtocoCancelRequestEve
 import arile.toy.stocksystem.stockserver.otococancel.event.OtocoCancelResponseEvent;
 import arile.toy.stocksystem.stockserver.otococancel.event.publisher.OtocoCancelResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.otococancel.repository.OtocoCancelRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -32,7 +33,7 @@ public class OtocoCancelService {
     private final OtocoExitBookRegistry otocoExitBookRegistry;
     private final OtocoCancelResponseEventPublisher otocoCancelResponseEventPublisher;
     private final StockServerOtocoResponseRepository stockServerOtocoResponseRepository;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 로
     private final CancelService cancelService;
     private final ReserveAmountCalculator reserveAmountCalculator;
 
@@ -64,7 +65,7 @@ public class OtocoCancelService {
                 OtocoStatus previousStatus = entity.getOtocoStatus();
                 try {
                     cancelOpen(entity);
-                    publishSuccess(entity);
+                    AfterCommit.run("otoco cancel " + entity.getOtocoId(), () -> publishSuccess(entity));   // 커밋 뒤 응답
                 } catch (Exception e) {
                     log.error("Otoco cancel({}) failed. otocoId={}", previousStatus, entity.getOtocoId(), e);
                     otocoCancelResponseEventPublisher.publish(
@@ -87,13 +88,10 @@ public class OtocoCancelService {
             return; // 이미 종료 상태 - 아무 것도 하지 않음
         }
 
-        try {
-            cancelOpen(entity);
-            publishSuccess(entity);
-        } catch (Exception e) {
-            // 장 마감 정리용: 남은 예약은 정산에서 해제됨
-            log.error("Force otoco cancel failed. otocoId={}", otocoId, e);
-        }
+        // 예외를 삼키지 않음 (환불은 outbox 기록 → 실패는 DB 오류뿐, 롤백돼야 진행 중 상태로 남음)
+        // '남은 예약은 정산에서 해제된다'고 보고 실패를 삼키면 안 된다: 레버리지 수량은 정산에서 풀리지 않는다
+        cancelOpen(entity);
+        AfterCommit.run("otoco force cancel " + entity.getOtocoId(), () -> publishSuccess(entity));
     }
 
     /**
@@ -112,7 +110,9 @@ public class OtocoCancelService {
 
             case WAITING_ENTRY -> {
                 refundEntryReservation(entity);
-                removeFromBook(() -> otocoEntryBookRegistry.remove(entity.getStockCode(), entity.getOtocoId()), entity);
+                // 커밋된 뒤에 메모리 북에서 제거 (롤백되면 북에 그대로 남아야 함)
+                AfterCommit.run("otoco entry book remove " + entity.getOtocoId(),
+                        () -> otocoEntryBookRegistry.remove(entity.getStockCode(), entity.getOtocoId()));
             }
 
             // 진입 주문이 큐에 있음: 주문 취소가 주문의 남은 예약분을 환불함
@@ -121,32 +121,22 @@ public class OtocoCancelService {
 
             // 청산용 주식은 청산 발동 시점에 예약하므로 WAITING_EXIT 단계에는 환불할 예약이 없음
             case WAITING_EXIT ->
-                    removeFromBook(() -> otocoExitBookRegistry.remove(entity.getStockCode(), entity.getOtocoId()), entity);
+                    AfterCommit.run("otoco exit book remove " + entity.getOtocoId(),
+                            () -> otocoExitBookRegistry.remove(entity.getStockCode(), entity.getOtocoId()));
 
             default -> throw new IllegalStateException("Not an open otoco status: " + previousStatus);
         }
     }
 
+    // HTTP 환불 대신 outbox 기록 (requestId = OTOCO 별 고정)
     private void refundEntryReservation(OtocoEntity entity) {
 
         LeverageRatio leverageRatio = entity.getLeverageRatio();
         long orderAmount = (long) entity.getEntryTriggerPrice() * entity.getOrderQuantity();
         long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
-        boolean refunded = accountApiClient.refundReservedCash(entity.getUsername(), refundAmount);
-        if (!refunded) {
-            log.error("Otoco cash refund failed. otocoId={}, username={}", entity.getOtocoId(), entity.getUsername());
-            throw new IllegalStateException("Cash refund failed");
-        }
-    }
-
-    /** 환불 이후 단계: 실패해도 예외를 던지지 않음 (롤백·재시도 시 이중 환불 방지). 북에 남아도 발동 시 상태 검사로 무시됨 */
-    private void removeFromBook(Runnable removal, OtocoEntity entity) {
-        try {
-            removal.run();
-        } catch (Exception e) {
-            log.warn("Otoco book remove failed after cancel. otocoId={}", entity.getOtocoId(), e);
-        }
+        accountCommandRecorder.recordRefundCash("otoco:" + entity.getOtocoId() + ":cancel-refund",
+                entity.getUsername(), refundAmount);
     }
 
     private void publishSuccess(OtocoEntity entity) {

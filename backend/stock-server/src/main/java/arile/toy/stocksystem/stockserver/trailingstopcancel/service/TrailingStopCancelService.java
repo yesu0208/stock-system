@@ -14,7 +14,8 @@ import arile.toy.stocksystem.stockserver.trailingstopcancel.event.TrailingStopCa
 import arile.toy.stocksystem.stockserver.trailingstopcancel.event.TrailingStopCancelResponseEvent;
 import arile.toy.stocksystem.stockserver.trailingstopcancel.event.publisher.TrailingStopCancelResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.trailingstopcancel.repository.TrailingStopCancelRepository;
-import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
+import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -30,7 +31,7 @@ public class TrailingStopCancelService {
     private final TrailingStopBookRegistry trailingStopBookRegistry;
     private final TrailingStopCancelResponseEventPublisher trailingStopCancelResponseEventPublisher;
     private final StockServerTrailingStopResponseRepository stockServerTrailingStopResponseRepository;
-    private final AccountApiClient accountApiClient;
+    private final AccountCommandRecorder accountCommandRecorder;   // 환불은 outbox 로
     private final ReserveAmountCalculator reserveAmountCalculator;
 
     @Transactional
@@ -61,7 +62,6 @@ public class TrailingStopCancelService {
             default -> {
                 try {
                     cancelInternal(entity);
-                    publishSuccess(entity);
                 } catch (Exception e) {
                     log.error("Trailing stop cancel failed. trailingStopId={}", entity.getTrailingStopId(), e);
                     trailingStopCancelResponseEventPublisher.publish(
@@ -85,23 +85,20 @@ public class TrailingStopCancelService {
 
         var entity = result.trailingStopEntity();
 
-        try {
-            cancelInternal(entity);
-            publishSuccess(entity);
-        } catch (Exception e) {
-            log.error("Force trailing stop cancel failed. trailingStopId={}", trailingStopId, e);
-        }
+        // 예외를 삼키지 않음 (환불은 outbox 기록 → 실패는 DB 오류뿐, 롤백돼야 ACTIVE 로 남음)
+        cancelInternal(entity);
     }
 
+    /**
+     * 같은 트랜잭션: 취소 기록 → 환불 명령 outbox 기록 / 커밋된 뒤: 메모리 북 제거 → 취소 결과 응답
+     * (트랜잭션 안에서 HTTP 로 환불하면 행 잠금을 HTTP 응답까지 쥐고, 커밋이 실패하면 이중 환불될 수 있다)
+     */
     private void cancelInternal(TrailingStopEntity entity) {
 
-        // 롤백 가능한 DB 작업을 먼저 확정: 환불 이후 저장이 실패해 롤백되면 ACTIVE로 돌아가
-        // 예약금 없는 트레일링 스탑이 북에 남고, 재시도 시 이중 환불될 수 있음
         trailingStopCancelRepository.saveAndFlush(TrailingStopCancelEntity.of(entity.getTrailingStopId()));
 
-        // 되돌릴 수 없는 외부 환불
-        boolean refunded;
         LeverageRatio leverageRatio = entity.getLeverageRatio();
+        String requestId = "trailing:" + entity.getTrailingStopId() + ":cancel-refund";
 
         if (entity.getTrailingStopType() == TrailingStopType.BUY) {
 
@@ -109,35 +106,23 @@ public class TrailingStopCancelService {
             long reservedAmount = (long) entity.getTriggerPrice() * entity.getOrderQuantity();
             long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, reservedAmount);
 
-            refunded = accountApiClient.refundReservedCash(entity.getUsername(), refundAmount);
-
-            if (!refunded) {
-                log.error("Redis cash refund failed. trailingStopId={}, username={}",
-                        entity.getTrailingStopId(), entity.getUsername());
-                throw new IllegalStateException("Cash refund failed");
-            }
+            accountCommandRecorder.recordRefundCash(requestId, entity.getUsername(), refundAmount);
 
         } else {
 
-            refunded = leverageRatio.isSpot()
-                    ? accountApiClient.refundReservedStock(entity.getUsername(), entity.getStockCode(), entity.getOrderQuantity())
-                    : accountApiClient.refundReservedLeverageStock(entity.getUsername(), entity.getStockCode(),
-                    leverageRatio.name(), entity.getOrderQuantity());
+            accountCommandRecorder.recordRefundStock(requestId, entity.getUsername(), entity.getStockCode(),
+                    leverageRatio, entity.getOrderQuantity());
+        }
 
-            if (!refunded) {
-                log.error("Redis stock refund failed. trailingStopId={}, username={}",
-                        entity.getTrailingStopId(), entity.getUsername());
-                throw new IllegalStateException("Stock refund failed");
+        AfterCommit.run("trailing stop cancel " + entity.getTrailingStopId(), () -> {
+            // 북에 남더라도 발동 시 상태가 CANCELED 라 주문되지 않음 → 제거 실패해도 성공 응답은 보냄 (취소는 이미 커밋됨)
+            try {
+                trailingStopBookRegistry.remove(entity.getStockCode(), entity.getTrailingStopId());
+            } catch (Exception e) {
+                log.warn("Trailing stop book remove failed after cancel. trailingStopId={}", entity.getTrailingStopId(), e);
             }
-        }
-
-        // 메모리 북에서 제거: 환불 이후이므로 실패해도 예외를 던지지 않음 (롤백·재시도 시 이중 환불 방지)
-        // 북에 남더라도 발동 시 상태가 CANCELED라 주문되지 않음
-        try {
-            trailingStopBookRegistry.remove(entity.getStockCode(), entity.getTrailingStopId());
-        } catch (Exception e) {
-            log.warn("Trailing stop book remove failed after cancel. trailingStopId={}", entity.getTrailingStopId(), e);
-        }
+            publishSuccess(entity);
+        });
     }
 
     private void publishSuccess(TrailingStopEntity entity) {
