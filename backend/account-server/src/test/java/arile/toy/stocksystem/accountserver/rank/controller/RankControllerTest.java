@@ -102,4 +102,22 @@ class RankControllerTest {
                 .andExpect(jsonPath("$.items[0].rpChange").value(150))
                 .andExpect(jsonPath("$.hasNext").value(true));
     }
+
+    @Test
+    @DisplayName("GET /internal/ranks: 전체 사용자 랭크를 한 번에 반환한다")
+    void getAllRanks() throws Exception {
+        UserRankEntity a = UserRankEntity.of("a", 1_000_000L);
+        a.setCurrentLevel(RankLevel.GOLD_4);
+        a.setHighestTierReached(RankLevel.GOLD_4);
+        UserRankEntity b = UserRankEntity.of("b", 1_000_000L);
+        b.setCurrentLevel(RankLevel.GOLD_4);
+        b.setHighestTierReached(RankLevel.GOLD_4);
+        given(userRankRepository.findAll()).willReturn(List.of(a, b));
+
+        mockMvc.perform(get("/internal/ranks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].username").value("a"))
+                .andExpect(jsonPath("$[1].tier").value("GOLD"));
+    }
 }
