@@ -9,10 +9,12 @@ import io.jsonwebtoken.security.Keys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
 
@@ -38,6 +40,10 @@ public class JwtService {
         return Jwts.builder()
                 .subject(userDetails.getUsername())
                 .claim("type", "access")
+                // 권한을 토큰에 담아 요청마다 DB 에서 사용자를 다시 읽지 않게 함
+                .claim("role", userDetails.getAuthorities().stream()
+                        .map(GrantedAuthority::getAuthority)
+                        .findFirst().orElse("ROLE_USER"))
                 .issuedAt(now)
                 .expiration(exp)
                 .signWith(key)
@@ -73,6 +79,27 @@ public class JwtService {
         } catch (ExpiredJwtException e) {
             return null;
         }
+    }
+
+    /**
+     * 액세스 토큰의 사용자·권한·발급 시각 (만료면 null)
+     * role 이 null 이면 이 변경 이전에 발급된 토큰 → 호출부가 DB 로 권한을 확인
+     */
+    public AccessTokenClaims parseAccessToken(String token) {
+        try {
+            Claims claims = parseClaims(token);
+            if (!"access".equals(claims.get("type"))) {
+                throw new JwtException("Invalid token type");
+            }
+            Date issuedAt = claims.getIssuedAt();
+            return new AccessTokenClaims(claims.getSubject(), claims.get("role", String.class),
+                    issuedAt == null ? null : issuedAt.toInstant());
+        } catch (ExpiredJwtException e) {
+            return null;
+        }
+    }
+
+    public record AccessTokenClaims(String username, String role, Instant issuedAt) {
     }
 
     public String getUsernameFromRefreshToken(String token) {

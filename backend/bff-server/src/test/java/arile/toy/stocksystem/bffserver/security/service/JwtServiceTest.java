@@ -76,6 +76,27 @@ class JwtServiceTest {
         }
 
         @Test
+        @DisplayName("권한(role)을 토큰에 담고, parseAccessToken 으로 사용자·권한·발급 시각을 꺼낸다")
+        void roleClaim() {
+            String token = jwtService.generateAccessToken(user);
+
+            assertThat(parse(token).get("role")).isEqualTo("ROLE_USER");
+            JwtService.AccessTokenClaims claims = jwtService.parseAccessToken(token);
+            assertThat(claims.username()).isEqualTo("user1");
+            assertThat(claims.role()).isEqualTo("ROLE_USER");
+            assertThat(claims.issuedAt()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("role 클레임이 없는 이전 토큰은 role=null, 만료면 null, 리프레시 토큰이면 예외")
+        void parseAccessToken_edgeCases() {
+            assertThat(jwtService.parseAccessToken(token(KEY, "access", future())).role()).isNull();
+            assertThat(jwtService.parseAccessToken(token(KEY, "access", past()))).isNull();
+            assertThatThrownBy(() -> jwtService.parseAccessToken(token(KEY, "refresh", future())))
+                    .isInstanceOf(JwtException.class);
+        }
+
+        @Test
         @DisplayName("만료된 토큰이면 예외 대신 null을 반환한다 (재발급 유도)")
         void expired_returnsNull() {
             assertThat(jwtService.getUsernameFromAccessToken(token(KEY, "access", past()))).isNull();
