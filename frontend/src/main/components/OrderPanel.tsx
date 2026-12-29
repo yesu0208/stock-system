@@ -3,7 +3,7 @@ import "./OrderPanel.css";
 import { usePendingOrders, type PendingOrder } from "../context/PendingOrderContext";
 import { useOrderPrice } from "../context/OrderPriceContext";
 import { useStock } from "../context/StockContext";
-import { useStockRealtime } from "../context/StockRealtimeContext";
+import { useStockOrderbook } from "../context/StockRealtimeContext";
 import { useAccount } from "../context/AccountContext";
 import { useRealtime } from "../context/RealtimeContext";
 import { useMsg } from "../context/MsgContext";
@@ -426,7 +426,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
     const { selectedStock } = useStock();
 
-    const { orderbook } = useStockRealtime();
+    const { orderbook } = useStockOrderbook();   // 호가만 구독
 
     const { account } = useAccount();
 
@@ -436,7 +436,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
     const holding = stockInfo
         ? {
             availableQty: stockInfo.availableQuantity,
-            avgBuyPrice: stockInfo.quantity > 0 ? Math.round(stockInfo.totalCostAmount / stockInfo.quantity) : 0, // [수정]
+            avgBuyPrice: stockInfo.quantity > 0 ? Math.round(stockInfo.totalCostAmount / stockInfo.quantity) : 0,
         }
         : undefined;
 
@@ -483,7 +483,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
     const sellAvgBuyPrice = isCredit
         ? (leveragePosition && leveragePosition.quantity > 0
-            ? Math.round(leveragePosition.costAmount / leveragePosition.quantity) // [수정] purchaseAmount → costAmount
+            ? Math.round(leveragePosition.costAmount / leveragePosition.quantity) // 평균 매입가 = 매입원가 / 수량
             : 0)
         : (holding?.avgBuyPrice ?? 0);
 
@@ -492,7 +492,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
     const profitAmount = !isBuy ? (effectivePrice - sellAvgBuyPrice) * quantity - sellCost : 0;
 
     const marginPerShare = isCredit && leveragePosition && leveragePosition.quantity > 0
-        ? (leveragePosition.costAmount - leveragePosition.loanAmount) / leveragePosition.quantity // [수정] initialMargin → costAmount-loanAmount(투입원금액)
+        ? (leveragePosition.costAmount - leveragePosition.loanAmount) / leveragePosition.quantity // 주당 투입원금 = (매입원가 - 대출금) / 수량
         : sellAvgBuyPrice;
 
     const profitRate = profitAmount === 0

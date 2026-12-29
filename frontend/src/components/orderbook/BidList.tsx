@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useStockRealtime } from '../../main/context/StockRealtimeContext'
+import { useStockPriceTick } from '../../main/context/StockRealtimeContext'
 import { useOrderPrice } from '../../main/context/OrderPriceContext'
 import { useStock } from '../../main/context/StockContext'
 import { usePendingOrders } from '../../main/context/PendingOrderContext'
@@ -40,7 +40,7 @@ export default function BidList({
                                     accTicks = [],
                                 }: BidListProps) {
 
-    const { priceTick } = useStockRealtime()
+    const { priceTick } = useStockPriceTick()   // 체결가만 구독
     const { setSelectedPrice } = useOrderPrice()
     const { selectedStock } = useStock()
     const { pendingOrders } = usePendingOrders()

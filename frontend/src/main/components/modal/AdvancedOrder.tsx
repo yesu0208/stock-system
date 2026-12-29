@@ -3,7 +3,7 @@ import ModalV2 from "../../../components/ModalV2";
 import "./AdvancedOrder.css";
 import { useStock } from "../../context/StockContext";
 import { useRealtime } from "../../context/RealtimeContext";
-import { useStockRealtime } from "../../context/StockRealtimeContext";
+import { useStockPriceTick } from "../../context/StockRealtimeContext";
 import { useAccount } from "../../context/AccountContext";
 import { STOCKS } from "../../data/stocks";
 import type { StockInfo } from "../../types/stock";
@@ -452,7 +452,7 @@ function TrailingOrderLayout() {
 
 function StockInfoPanel() {
     const { selectedStock, setSelectedStock } = useStock();
-    const { priceTick } = useStockRealtime();
+    const { priceTick } = useStockPriceTick();   // 체결가만 구독
     const { subscribeStock } = useRealtime();
 
     const [detailTick, setDetailTick] = useState<any>(null);
@@ -700,7 +700,7 @@ function OrderInputPanel({ mode }: { mode: TradeTab }) {
 
     const { account }       = useAccount();
     const { selectedStock } = useStock();
-    const { priceTick }     = useStockRealtime();
+    const { priceTick }     = useStockPriceTick();   // 체결가만 구독
     const { user }          = useUser();
 
     const currentPrice = priceTick?.curPrice ?? 0;
@@ -1245,7 +1245,7 @@ function OtocoInputPanel() {
         LEVERAGE_OPTIONS.find((opt) => opt.leverage === leverage) ?? LEVERAGE_OPTIONS[0];
 
     const { account }       = useAccount();
-    const { priceTick }     = useStockRealtime();
+    const { priceTick }     = useStockPriceTick();   // 체결가만 구독
     const { selectedStock } = useStock();
     const { user }          = useUser();
 
