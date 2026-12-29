@@ -7,6 +7,7 @@ import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
@@ -42,6 +43,7 @@ public class UserService implements UserDetailsService {
     private final ProfileImageStorage profileImageStorage;
     private final SlackNotifier slackNotifier;
     private final TokenRevocationService tokenRevocationService;
+    private final LoginAttemptService loginAttemptService;   // 로그인 실패 잠금
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UserNotFoundException {
@@ -85,11 +87,18 @@ public class UserService implements UserDetailsService {
     }
 
     public UserAuthenticationResponse authenticate(UserLoginRequest userLoginRequest, HttpServletResponse response) {
-        var userEntity = getUserEntityByUsername(userLoginRequest.username());
+        String username = userLoginRequest.username();
 
-        if (!bCryptPasswordEncoder.matches(userLoginRequest.password(), userEntity.getPassword())) {
+        // 5번 실패하면 10분 잠금 (비밀번호 확인 전에 검사 → 잠긴 동안은 맞는 비밀번호도 거절)
+        loginAttemptService.checkNotLocked(username);
+
+        var userEntity = userRepository.findByUsername(username).orElse(null);
+        if (userEntity == null
+                || !bCryptPasswordEncoder.matches(userLoginRequest.password(), userEntity.getPassword())) {
+            loginAttemptService.recordFailure(username);   // 없는 아이디도 같은 응답·같은 기록
             throw new UserNotFoundException();
         }
+        loginAttemptService.reset(username);
 
         var accessToken = jwtService.generateAccessToken(userEntity);
         var refreshToken = jwtService.generateRefreshToken(userEntity);

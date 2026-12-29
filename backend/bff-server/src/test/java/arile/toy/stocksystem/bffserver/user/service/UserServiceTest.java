@@ -1,11 +1,13 @@
 package arile.toy.stocksystem.bffserver.user.service;
 
+import arile.toy.stocksystem.bffserver.exception.user.LoginLockedException;
 import arile.toy.stocksystem.bffserver.exception.user.NicknameAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.PasswordMismatchException;
 import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.dto.ChangeNicknameRequest;
 import arile.toy.stocksystem.bffserver.user.dto.ChangePasswordRequest;
@@ -66,6 +68,7 @@ class UserServiceTest {
     @Mock private SlackNotifier slackNotifier;
     @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
     @Mock private TokenRevocationService tokenRevocationService;
+    @Mock private LoginAttemptService loginAttemptService;
 
     @InjectMocks
     private UserService userService;
@@ -263,6 +266,21 @@ class UserServiceTest {
             assertThat(cookie.isHttpOnly()).isTrue();
             assertThat(cookie.getPath()).isEqualTo("/");
             assertThat(cookie.getMaxAge()).isEqualTo(7 * 24 * 60 * 60);
+            // 잠금 확인 후 성공하면 실패 기록 삭제
+            verify(loginAttemptService).checkNotLocked(USERNAME);
+            verify(loginAttemptService).reset(USERNAME);
+        }
+
+        @Test
+        @DisplayName("로그인이 잠겨 있으면 비밀번호를 확인하지 않고 LoginLockedException 을 던진다")
+        void locked_throws() {
+            willThrow(new LoginLockedException())
+                    .given(loginAttemptService).checkNotLocked(USERNAME);
+
+            assertThatThrownBy(() -> userService.authenticate(request, new MockHttpServletResponse()))
+                    .isInstanceOf(LoginLockedException.class);
+
+            verifyNoInteractions(userRepository, bCryptPasswordEncoder, jwtService, refreshTokenRepository);
         }
 
         @Test
@@ -277,6 +295,7 @@ class UserServiceTest {
 
             verifyNoInteractions(jwtService, refreshTokenRepository);
             assertThat(response.getCookie("refreshToken")).isNull();
+            verify(loginAttemptService).recordFailure(USERNAME);
         }
 
         @Test
@@ -288,6 +307,7 @@ class UserServiceTest {
                     .isInstanceOf(UserNotFoundException.class);
 
             verifyNoInteractions(bCryptPasswordEncoder, jwtService);
+            verify(loginAttemptService).recordFailure(USERNAME);   // 없는 아이디도 같은 기록
         }
     }
 
