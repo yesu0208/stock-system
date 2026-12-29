@@ -161,12 +161,13 @@ public class CancelService {
                     ? orderEntity.getRemainingReservedFee()
                     : 0L;
 
-            accountCommandRecorder.recordRefundCash(requestId, orderEntity.getUsername(), principal + remainingFee);
+            accountCommandRecorder.recordRefundCash(requestId, orderEntity.getUsername(), principal + remainingFee,
+                    orderEntity.getOrderTime());
 
         } else {
 
             accountCommandRecorder.recordRefundStock(requestId, orderEntity.getUsername(), orderEntity.getStockCode(),
-                    leverageRatio, orderEntity.getRemainingQuantity());
+                    leverageRatio, orderEntity.getRemainingQuantity(), orderEntity.getOrderTime());
         }
     }
 
