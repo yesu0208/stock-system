@@ -9,6 +9,7 @@ import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoi
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.dto.ChangeNicknameRequest;
 import arile.toy.stocksystem.bffserver.user.dto.ChangePasswordRequest;
 import arile.toy.stocksystem.bffserver.user.dto.Role;
@@ -68,6 +69,7 @@ class UserControllerTest {
 
     @MockitoBean private UserService userService;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private AdminAccessService adminAccessService;
     @MockitoBean private RefreshTokenRepository refreshTokenRepository;
     @MockitoBean private RankApiClient rankApiClient;

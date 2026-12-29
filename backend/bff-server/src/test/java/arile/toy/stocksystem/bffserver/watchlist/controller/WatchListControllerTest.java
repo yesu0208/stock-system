@@ -5,6 +5,7 @@ import arile.toy.stocksystem.bffserver.exception.watchlist.WatchListNotFoundExce
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import arile.toy.stocksystem.bffserver.watchlist.dto.AddWatchListRequest;
@@ -52,6 +53,7 @@ class WatchListControllerTest {
 
     @MockitoBean private WatchListService watchListService;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
 
