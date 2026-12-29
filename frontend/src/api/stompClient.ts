@@ -19,7 +19,8 @@ function createClient(endpoint: string, debugLabel: string): Client {
         connectHeaders: token
             ? { Authorization: `Bearer ${token}` }
             : {}, // 토큰 없으면 익명 연결 (백엔드가 /sub/market/main 등 공개 채널만 허용)
-        debug: (str) => console.log(`[${debugLabel}]`, str),
+        // STOMP 프레임 로그는 개발 모드에서만 (운영 콘솔에 틱마다 찍히지 않게)
+        debug: import.meta.env.DEV ? (str) => console.log(`[${debugLabel}]`, str) : () => {},
         reconnectDelay: 5000,
     })
 
