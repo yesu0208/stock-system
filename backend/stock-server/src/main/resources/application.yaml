@@ -158,6 +158,9 @@ spring:
     url: ${LOCAL_DB_URL}
     username: ${LOCAL_DB_USER}
     password: ${LOCAL_DB_PW}
+    # 시세 틱이 종목별 레인(기본 4개)에서 동시에 체결 트랜잭션을 열므로 기본 10개에서 늘림
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
   jpa:
     open-in-view: false
     defer-datasource-initialization: true
