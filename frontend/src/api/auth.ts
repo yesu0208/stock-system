@@ -2,7 +2,7 @@ import axios from './axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
 
-export interface SignUpRequest { username: string; nickname: string; password: string } // [수정] nickname 추가
+export interface SignUpRequest { username: string; nickname: string; password: string }
 export interface UserDto { id: number; username: string }
 export interface LoginRequest { username: string; password: string }
 export interface LoginResponse { accessToken: string }
@@ -20,13 +20,20 @@ export async function login(req: LoginRequest): Promise<LoginResponse> {
     return res.data
 }
 
+// 리프레시 토큰 쿠키로 새 액세스 토큰 받기 (비밀번호 변경 직후 이 브라우저의 로그인 유지용)
+export async function refreshAccessToken(): Promise<string> {
+    const res = await axios.post<{ accessToken: string }>('/auth/refresh', {})
+    tokenStorage.set(res.data.accessToken)
+    return res.data.accessToken
+}
+
 // username 중복 체크
 export const checkUsernameAPI = async (username: string): Promise<{ exists: boolean }> => {
     const response = await axios.get(`/users/check-username`, { params: { username } })
     return response.data
 }
 
-// [신규] nickname 중복 체크
+// nickname 중복 체크
 export const checkNicknameAPI = async (nickname: string): Promise<{ exists: boolean }> => {
     const response = await axios.get(`/users/check-nickname`, { params: { nickname } })
     return response.data
