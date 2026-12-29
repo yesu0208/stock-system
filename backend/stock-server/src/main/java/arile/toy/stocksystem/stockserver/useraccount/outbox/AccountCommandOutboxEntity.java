@@ -46,6 +46,9 @@ public class AccountCommandOutboxEntity {
 
     private Integer quantity;
 
+    /** 환불·무효화할 예약이 잡힌 시각 (account-server 가 마지막 정산 시각과 비교) */
+    private Instant reservedAt;
+
     @Column(nullable = false)
     @Enumerated(EnumType.STRING)
     private AccountCommandStatus status;
@@ -67,7 +70,14 @@ public class AccountCommandOutboxEntity {
 
     public static AccountCommandOutboxEntity of(String requestId, AccountCommandType commandType, String username,
                                                 String stockCode, String leverageRatio, Long amount, Integer quantity) {
+        return of(requestId, commandType, username, stockCode, leverageRatio, amount, quantity, null);
+    }
+
+    public static AccountCommandOutboxEntity of(String requestId, AccountCommandType commandType, String username,
+                                                String stockCode, String leverageRatio, Long amount, Integer quantity,
+                                                Instant reservedAt) {
         AccountCommandOutboxEntity entity = new AccountCommandOutboxEntity();
+        entity.reservedAt = reservedAt;
         Instant now = Instant.now();
         entity.requestId = requestId;
         entity.commandType = commandType;

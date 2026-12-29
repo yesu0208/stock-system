@@ -132,12 +132,14 @@ public class AutoCancelService {
             long orderAmount = (long) autoOrderEntity.getOrderPrice() * autoOrderEntity.getOrderQuantity();
             long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
-            accountCommandRecorder.recordRefundCash(requestId, autoOrderEntity.getUsername(), refundAmount);
+            accountCommandRecorder.recordRefundCash(requestId, autoOrderEntity.getUsername(), refundAmount,
+                    autoOrderEntity.getOrderTime());
 
         } else {
 
             accountCommandRecorder.recordRefundStock(requestId, autoOrderEntity.getUsername(),
-                    autoOrderEntity.getStockCode(), leverageRatio, autoOrderEntity.getOrderQuantity());
+                    autoOrderEntity.getStockCode(), leverageRatio, autoOrderEntity.getOrderQuantity(),
+                    autoOrderEntity.getOrderTime());
         }
     }
 

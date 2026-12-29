@@ -43,7 +43,7 @@ class OtocoQueueWarmupRunnerTest {
     @Test
     void givenUnfinished_whenWarmingUp_thenRestoresByStatus() {
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
-        given(otocoRepository.findAllUnfinished(List.of("005930"))).willReturn(List.of(
+        given(otocoRepository.findAllUnfinishedSince(eq(List.of("005930")), any(java.time.Instant.class))).willReturn(List.of(
                 OtocoFixtures.entity(1L, OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT),
                 OtocoFixtures.entity(2L, OtocoStatus.ENTRY_ORDER_PLACED, LeverageRatio.SPOT),
                 OtocoFixtures.entity(3L, OtocoStatus.WAITING_EXIT, LeverageRatio.SPOT)));

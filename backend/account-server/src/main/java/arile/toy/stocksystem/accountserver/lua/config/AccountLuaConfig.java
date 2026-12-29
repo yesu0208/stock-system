@@ -42,8 +42,10 @@ public class AccountLuaConfig {
 
     /**
      * 예약 현금 환불. KEYS[2](요청 결과 키)를 주면 같은 환불은 한 번만 반영
-     * ARGV[1] 금액, ARGV[2] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
-     * 반환 0 = 예약금이 환불액보다 적음 (장 마감 정산으로 이미 풀린 경우 등 → 호출 측은 종료 처리)
+     * ARGV[1] 금액, ARGV[2] 결과 키 TTL(초, KEYS[2] 가 있을 때만), ARGV[3] 예약 시각(epoch ms, 선택)
+     * 반환 1 = 환불, 0 = 예약금이 환불액보다 적음,
+     *      3 = 정산 이전 예약의 환불(예약 시각 <= 계좌의 settledAt) → 정산이 이미 풀었으므로 아무것도 하지 않음
+     *          (예약금 합계에서 빼면 오늘 새로 잡힌 다른 예약이 풀려 버림)
      */
     @Bean
     public DefaultRedisScript<Long> refundCashScript() {
@@ -55,14 +57,18 @@ public class AccountLuaConfig {
                 end
             end
 
-            local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
-            local refund = tonumber(ARGV[1])
-
             local result = 0
-            if reserved >= refund then
-                redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - refund)
-                redis.call('HINCRBY', KEYS[1], 'availableCash', refund)
-                result = 1
+            local settledAt = redis.call('HGET', KEYS[1], 'settledAt')
+            if ARGV[3] and ARGV[3] ~= '' and settledAt and tonumber(ARGV[3]) <= tonumber(settledAt) then
+                result = 3
+            else
+                local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
+                local refund = tonumber(ARGV[1])
+                if reserved >= refund then
+                    redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - refund)
+                    redis.call('HINCRBY', KEYS[1], 'availableCash', refund)
+                    result = 1
+                end
             end
 
             if #KEYS >= 2 then
@@ -119,7 +125,8 @@ public class AccountLuaConfig {
     /**
      * 예약 수량 환불. KEYS[2](요청 결과 키)를 주면 같은 환불은 한 번만 반영,
      * 매도 가능 수량이 보유 수량을 넘지 않게 보정 (장 마감 정산으로 이미 풀린 뒤 늦게 도착한 환불 대비)
-     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] 결과 키 TTL(초, KEYS[2] 가 있을 때만)
+     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] 결과 키 TTL(초, KEYS[2] 가 있을 때만), ARGV[4] 예약 시각(epoch ms, 선택)
+     * 반환 1 = 환불, 0 = 보유 종목 없음, 3 = 정산 이전 예약의 환불 → 아무것도 하지 않음
      */
     @Bean
     public DefaultRedisScript<Long> refundStockScript() {
@@ -136,8 +143,13 @@ public class AccountLuaConfig {
                 local qtyToRefund = tonumber(ARGV[1])
                 local result = 0
 
+                local settledAt = redis.call('HGET', KEYS[1], 'settledAt')
+                local stale = ARGV[4] and ARGV[4] ~= '' and settledAt and tonumber(ARGV[4]) <= tonumber(settledAt)
+
                 local stocksJson = redis.call('HGET', KEYS[1], 'stocks')
-                if stocksJson and stocksJson ~= '' then
+                if stale then
+                    result = 3
+                elseif stocksJson and stocksJson ~= '' then
                     local stocks = cjson.decode(stocksJson)
                     local stock = stocks[stockCode]
 
@@ -168,8 +180,9 @@ public class AccountLuaConfig {
      * 결과를 모르는 현금 예약 무효화
      * stock-server 가 예약 요청의 응답을 끝내 받지 못했을 때(타임아웃 반복) 보냄.
      * KEYS[1] = account:{username}, KEYS[2] = 그 예약의 요청 결과 키, KEYS[3] = 무효화 표시 키
-     * ARGV[1] 금액, ARGV[2] TTL(초)
-     * 반환: 1 = 예약돼 있던 것을 되돌림, 2 = 이미 무효화함, 3 = 예약된 적 없음(늦게 도착할 예약은 실패하도록 고정)
+     * ARGV[1] 금액, ARGV[2] TTL(초), ARGV[3] 예약 시각(epoch ms, 선택)
+     * 반환: 1 = 예약돼 있던 것을 되돌림, 2 = 이미 무효화함, 3 = 예약된 적 없음(늦게 도착할 예약은 실패하도록 고정),
+     *       4 = 정산 이전 예약 → 정산이 이미 풀었으므로 잔고는 건드리지 않고 표시만
      */
     @Bean
     public DefaultRedisScript<Long> voidCashReservationScript() {
@@ -187,27 +200,33 @@ public class AccountLuaConfig {
                 return 3
             end
 
+            local result = 1
             if prev == '1' then
-                local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
-                local amount = tonumber(ARGV[1])
-                -- 장 마감 정산으로 예약금이 이미 0 이 됐다면 남은 만큼만 (현금이 생기지 않도록)
-                if reserved < amount then
-                    amount = reserved
+                local settledAt = redis.call('HGET', KEYS[1], 'settledAt')
+                if ARGV[3] and ARGV[3] ~= '' and settledAt and tonumber(ARGV[3]) <= tonumber(settledAt) then
+                    result = 4
+                else
+                    local reserved = tonumber(redis.call('HGET', KEYS[1], 'reservedCash') or '0')
+                    local amount = tonumber(ARGV[1])
+                    -- 예약금이 그보다 적으면 남은 만큼만 (현금이 생기지 않도록)
+                    if reserved < amount then
+                        amount = reserved
+                    end
+                    redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - amount)
+                    redis.call('HINCRBY', KEYS[1], 'availableCash', amount)
                 end
-                redis.call('HINCRBY', KEYS[1], 'reservedCash', 0 - amount)
-                redis.call('HINCRBY', KEYS[1], 'availableCash', amount)
             end
 
             -- 무효화한 예약의 결과를 실패(0)로 바꿔 둠: 같은 requestId 로 다시 예약을 요청해도 '예약됨'으로 착각하지 않게
             redis.call('SET', KEYS[2], '0', 'EX', ttl)
             redis.call('SET', KEYS[3], '1', 'EX', ttl)
-            return 1
+            return result
         """, Long.class);
     }
 
     /**
      * 결과를 모르는 수량 예약 무효화 (voidCashReservationScript 와 같은 규칙)
-     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] TTL(초)
+     * ARGV[1] 수량, ARGV[2] 종목코드, ARGV[3] TTL(초), ARGV[4] 예약 시각(epoch ms, 선택)
      */
     @Bean
     public DefaultRedisScript<Long> voidStockReservationScript() {
@@ -226,7 +245,11 @@ public class AccountLuaConfig {
                     return 3
                 end
 
-                if prev == '1' then
+                local result = 1
+                local settledAt = redis.call('HGET', KEYS[1], 'settledAt')
+                if prev == '1' and ARGV[4] and ARGV[4] ~= '' and settledAt and tonumber(ARGV[4]) <= tonumber(settledAt) then
+                    result = 4
+                elseif prev == '1' then
                     local stocksJson = redis.call('HGET', KEYS[1], 'stocks')
                     if stocksJson and stocksJson ~= '' then
                         local stocks = cjson.decode(stocksJson)
@@ -248,7 +271,7 @@ public class AccountLuaConfig {
                 -- 무효화한 예약의 결과를 실패(0)로 바꿔 둠 (같은 requestId 재요청 대비)
                 redis.call('SET', KEYS[2], '0', 'EX', ttl)
                 redis.call('SET', KEYS[3], '1', 'EX', ttl)
-                return 1
+                return result
                 """,
                 Long.class
         );

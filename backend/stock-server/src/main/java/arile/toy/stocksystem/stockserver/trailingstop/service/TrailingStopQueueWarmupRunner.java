@@ -12,6 +12,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import arile.toy.stocksystem.stockserver.common.time.MarketDay;
 
 @Component
 @RequiredArgsConstructor
@@ -31,7 +32,7 @@ public class TrailingStopQueueWarmupRunner {
         }
 
         List<TrailingStopEntity> activeTrailingStops =
-                trailingStopService.findAllUntriggeredTrailingStops(myStockCodes);
+                trailingStopService.findAllUntriggeredTrailingStopsSince(myStockCodes, MarketDay.startOfToday());
 
         for (TrailingStopEntity entity : activeTrailingStops) {
             trailingStopBookRegistry.register(TrailingStopDto.fromEntity(entity));

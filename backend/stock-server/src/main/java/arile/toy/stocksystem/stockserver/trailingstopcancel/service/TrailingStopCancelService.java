@@ -106,12 +106,12 @@ public class TrailingStopCancelService {
             long reservedAmount = (long) entity.getTriggerPrice() * entity.getOrderQuantity();
             long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, reservedAmount);
 
-            accountCommandRecorder.recordRefundCash(requestId, entity.getUsername(), refundAmount);
+            accountCommandRecorder.recordRefundCash(requestId, entity.getUsername(), refundAmount, entity.getOrderTime());
 
         } else {
 
             accountCommandRecorder.recordRefundStock(requestId, entity.getUsername(), entity.getStockCode(),
-                    leverageRatio, entity.getOrderQuantity());
+                    leverageRatio, entity.getOrderQuantity(), entity.getOrderTime());
         }
 
         AfterCommit.run("trailing stop cancel " + entity.getTrailingStopId(), () -> {

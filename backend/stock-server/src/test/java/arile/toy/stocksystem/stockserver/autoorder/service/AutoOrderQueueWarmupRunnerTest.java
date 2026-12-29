@@ -49,7 +49,7 @@ class AutoOrderQueueWarmupRunnerTest {
         given(externalStockProperties.getOpen()).willReturn(stockCodes);
         AutoOrderEntity buy = entity(1L, AutoOrderType.BUY, 71_000);
         AutoOrderEntity sell = entity(2L, AutoOrderType.SELL, 69_000);
-        given(autoOrderService.findAllUntriggeredAutoOrders(stockCodes)).willReturn(List.of(buy, sell));
+        given(autoOrderService.findAllUntriggeredAutoOrdersSince(eq(stockCodes), any(java.time.Instant.class))).willReturn(List.of(buy, sell));
 
         sut.warmUp();
 
@@ -66,7 +66,7 @@ class AutoOrderQueueWarmupRunnerTest {
     @Test
     void givenNoUntriggered_whenWarmingUp_thenEnqueuesNothing() {
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
-        given(autoOrderService.findAllUntriggeredAutoOrders(List.of("005930"))).willReturn(List.of());
+        given(autoOrderService.findAllUntriggeredAutoOrdersSince(eq(List.of("005930")), any(java.time.Instant.class))).willReturn(List.of());
 
         sut.warmUp();
 

@@ -111,7 +111,7 @@ class OtocoCancelServiceTest {
                     stockServerOtocoResponseRepository, otocoCancelResponseEventPublisher);
             inOrder.verify(otocoRepository).save(entity);
             inOrder.verify(otocoCancelRepository).saveAndFlush(argThat(c -> c.getOtocoId().equals(1L)));
-            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 350_105L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq("user"), eq(350_105L), any());
             inOrder.verify(otocoEntryBookRegistry).remove("005930", 1L);
             inOrder.verify(stockServerOtocoResponseRepository).delete("user", 1L);
             inOrder.verify(otocoCancelResponseEventPublisher).publish(argThat(OtocoCancelResponseEvent::success));
@@ -166,7 +166,7 @@ class OtocoCancelServiceTest {
         @Test
         void givenRefundFails_whenCanceling_thenRethrows() {
             givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT);
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 700_105L);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq("user"), eq(700_105L), any());
 
             assertThatThrownBy(() -> sut.registerCancel(request())).hasMessage("outbox insert failed");
 
@@ -222,7 +222,7 @@ class OtocoCancelServiceTest {
         @Test
         void givenRefundFails_whenForceCanceling_thenRethrows() {
             givenEntity(OtocoStatus.WAITING_ENTRY, LeverageRatio.SPOT);
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, "user", 700_105L);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq("user"), eq(700_105L), any());
 
             assertThatThrownBy(() -> sut.forceCancelOtoco(1L)).isInstanceOf(IllegalStateException.class);
 

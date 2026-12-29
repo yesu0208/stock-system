@@ -17,6 +17,9 @@ import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUp
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.userstock.entity.UserStockEntity;
 import arile.toy.stocksystem.accountserver.userstock.repository.UserStockRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.trade.dto.TradeSettlement;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -36,6 +39,7 @@ public class TradeExecutionApplyService {
     private final TradeCostCalculator tradeCostCalculator;
     private final RankUpdatedPublisher rankUpdatedPublisher;
     private final AppliedTradeRepository appliedTradeRepository;
+    private final CashLedgerRecorder cashLedgerRecorder;
 
     @Transactional
     public void apply(TradeExecutedEvent event) {
@@ -52,22 +56,28 @@ public class TradeExecutionApplyService {
 
         // 반영 기록을 정산보다 먼저 즉시 INSERT: 같은 체결이 동시에 처리되면 두 번째 건은
         // 유니크 제약 위반으로 여기서 실패해, 되돌릴 수 없는 Redis 반영 전에 중단됨 (이후 재시도 시 위에서 건너뜀)
-        appliedTradeRepository.saveAndFlush(AppliedTradeEntity.of(event.stockCode(), event.tradeId()));
+        AppliedTradeEntity applied = AppliedTradeEntity.of(event.stockCode(), event.tradeId());
+        appliedTradeRepository.saveAndFlush(applied);
 
         LeverageRatio leverageRatio = event.leverageRatio() == null ? LeverageRatio.SPOT : event.leverageRatio();
 
+        // 반영 결과(수수료·세금·실현손익)를 받아 반영 기록에 남김
+        TradeSettlement settlement;
         if (leverageRatio.isSpot()) {
             if (event.tradeType() == TradeType.BUY) {
-                applyBuy(event);
+                settlement = applyBuy(event);
             } else {
-                applySell(event);
+                settlement = applySell(event);
             }
         } else {
             if (event.tradeType() == TradeType.BUY) {
-                leveragePositionApplyService.applyLeverageBuy(event, leverageRatio);
+                settlement = leveragePositionApplyService.applyLeverageBuy(event, leverageRatio);
             } else {
-                leveragePositionApplyService.applyLeverageSell(event, leverageRatio);
+                settlement = leveragePositionApplyService.applyLeverageSell(event, leverageRatio);
             }
+        }
+        if (settlement != null) {
+            applied.recordSettlement(event.username(), event.tradeType().name(), settlement);
         }
 
         long tradeAmount = (long) event.tradePrice() * event.tradeQuantity();
@@ -75,7 +85,7 @@ public class TradeExecutionApplyService {
         accountUpdateEventPublisher.publish(event.username());
     }
 
-    private void applyBuy(TradeExecutedEvent event) {
+    private TradeSettlement applyBuy(TradeExecutedEvent event) {
 
         int executable = event.tradeQuantity();
         long tradeAmount = (long) event.tradePrice() * executable;
@@ -104,6 +114,12 @@ public class TradeExecutionApplyService {
                     "DB/Redis balance inconsistency detected during trade apply."
             );
         }
+
+        // 원장: 체결 대금(−)·수수료(−)
+        cashLedgerRecorder.entries(event.username(), account.getBalance(), ledgerRefId(event))
+                .add(LedgerRefType.TRADE, -tradeAmount)
+                .add(LedgerRefType.FEE, -feeActual)
+                .save();
 
         account.setBalance(account.getBalance() - tradeAmount - feeActual); // 실제 수수료만 확정 차감
         userAccountRepository.save(account);
@@ -141,9 +157,10 @@ public class TradeExecutionApplyService {
                     "Redis buy trade apply failed. username=%s, stockCode=%s"
                             .formatted(event.username(), event.stockCode()));
         }
+        return TradeSettlement.buy(tradeAmount, feeActual);
     }
 
-    private void applySell(TradeExecutedEvent event) {
+    private TradeSettlement applySell(TradeExecutedEvent event) {
 
         int executable = event.tradeQuantity();
         long tradeAmount = (long) event.tradePrice() * executable;
@@ -156,6 +173,13 @@ public class TradeExecutionApplyService {
         UserAccountEntity account = userAccountRepository
                 .findByUsernameForUpdate(event.username())
                 .orElseThrow(() -> new IllegalArgumentException("Account not found"));
+
+        // 원장: 체결 대금(+)·수수료(−)·세금(−)
+        cashLedgerRecorder.entries(event.username(), account.getBalance(), ledgerRefId(event))
+                .add(LedgerRefType.TRADE, tradeAmount)
+                .add(LedgerRefType.FEE, -fee)
+                .add(LedgerRefType.TAX, -tax)
+                .save();
 
         account.setBalance(account.getBalance() + tradeAmount - totalCost);
         userAccountRepository.save(account);
@@ -205,6 +229,12 @@ public class TradeExecutionApplyService {
                     "Redis sell trade apply failed. username=%s, stockCode=%s"
                             .formatted(event.username(), event.stockCode()));
         }
+        return TradeSettlement.sell(tradeAmount, fee, tax, soldCostAmount);
+    }
+
+    /** 체결 원장 줄의 참조 ID (레버리지 반영도 같은 형식) */
+    public static String ledgerRefId(TradeExecutedEvent event) {
+        return "trade:" + event.stockCode() + ":" + event.tradeId();
     }
 
     private void updateRankOnTrade(String username, long tradeAmount) {

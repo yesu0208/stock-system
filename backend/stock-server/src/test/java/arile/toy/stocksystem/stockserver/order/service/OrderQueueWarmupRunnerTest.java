@@ -49,7 +49,7 @@ class OrderQueueWarmupRunnerTest {
 
         OrderEntity open = order(1L, "005930", OrderType.BUY, OrderStatus.OPEN, 10);
         OrderEntity partial = order(2L, "000660", OrderType.SELL, OrderStatus.PARTIAL, 4);
-        given(orderRepository.findAllUnfilled(stockCodes)).willReturn(List.of(open, partial));
+        given(orderRepository.findAllUnfilledSince(eq(stockCodes), any(java.time.Instant.class))).willReturn(List.of(open, partial));
 
         // When
         sut.warmUp();
@@ -72,7 +72,7 @@ class OrderQueueWarmupRunnerTest {
         // Given
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
         OrderEntity entity = order(1L, "005930", OrderType.BUY, OrderStatus.OPEN, 10);
-        given(orderRepository.findAllUnfilled(List.of("005930"))).willReturn(List.of(entity));
+        given(orderRepository.findAllUnfilledSince(eq(List.of("005930")), any(java.time.Instant.class))).willReturn(List.of(entity));
 
         // When
         sut.warmUp();
@@ -87,7 +87,7 @@ class OrderQueueWarmupRunnerTest {
     @Test
     void givenNoUnfilledOrders_whenWarmingUp_thenEnqueuesNothing() {
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
-        given(orderRepository.findAllUnfilled(List.of("005930"))).willReturn(List.of());
+        given(orderRepository.findAllUnfilledSince(eq(List.of("005930")), any(java.time.Instant.class))).willReturn(List.of());
 
         sut.warmUp();
 

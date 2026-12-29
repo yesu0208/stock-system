@@ -234,14 +234,33 @@ class RedisAccountBalanceCommandTest {
         org.mockito.Mockito.verifyNoInteractions(redisTemplate);
     }
 
+    @ParameterizedTest(name = "스크립트 결과={0} → {1}")
+    @CsvSource({"1, true", "3, true", "0, false", ", false"})
+    @DisplayName("refundReservedCash(예약 시각): TTL 뒤에 예약 시각을 넘기고, 3(정산 이전 예약 → 할 일 없음)도 처리 완료")
+    void refundCashWithReservedAt(Long result, boolean expected) {
+        given(redisTemplate.execute(eq(refundCashScript), eq(REQUEST_KEYS), eq("500"), eq(REQUEST_TTL), eq("1766000000000")))
+                .willReturn(result);
+
+        assertThat(command.refundReservedCash(USERNAME, 500L, REQUEST_ID, 1_766_000_000_000L)).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("refundReservedStock(예약 시각): 수량, 종목코드, TTL, 예약 시각 순서")
+    void refundStockWithReservedAt() {
+        given(redisTemplate.execute(eq(refundStockScript), eq(REQUEST_KEYS), eq("5"), eq("005930"), eq(REQUEST_TTL), eq("42")))
+                .willReturn(3L);
+
+        assertThat(command.refundReservedStock(USERNAME, "005930", 5, REQUEST_ID, 42L)).isTrue();
+    }
+
     // ===================== 결과를 모르는 예약 무효화(void) =====================
 
     private static final List<String> VOID_KEYS = List.of(
             "account:" + USERNAME, "account:req:" + REQUEST_ID, "account:req:" + REQUEST_ID + ":void");
 
     @ParameterizedTest(name = "스크립트 결과={0} → {1}")
-    @CsvSource({"1, true", "2, true", "3, true", "0, false", ", false"})
-    @DisplayName("voidCashReservation: 1(환불)·2(이미 무효)·3(예약된 적 없음) 모두 처리 완료")
+    @CsvSource({"1, true", "2, true", "3, true", "4, true", "0, false", ", false"})
+    @DisplayName("voidCashReservation: 1(환불)·2(이미 무효)·3(예약된 적 없음)·4(정산 이전 예약) 모두 처리 완료")
     void voidCashReservation(Long result, boolean expected) {
         given(redisTemplate.execute(eq(voidCashReservationScript), eq(VOID_KEYS), eq("1000"), eq(REQUEST_TTL)))
                 .willReturn(result);
@@ -257,5 +276,14 @@ class RedisAccountBalanceCommandTest {
                 .willReturn(result);
 
         assertThat(command.voidStockReservation(USERNAME, "005930", 10, REQUEST_ID)).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("voidCashReservation(예약 시각): TTL 뒤에 예약 시각을 붙인다")
+    void voidCashWithReservedAt() {
+        given(redisTemplate.execute(eq(voidCashReservationScript), eq(VOID_KEYS), eq("1000"), eq(REQUEST_TTL), eq("7")))
+                .willReturn(4L);
+
+        assertThat(command.voidCashReservation(USERNAME, 1000L, REQUEST_ID, 7L)).isTrue();
     }
 }

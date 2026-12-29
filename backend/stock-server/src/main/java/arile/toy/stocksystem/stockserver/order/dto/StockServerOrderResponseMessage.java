@@ -36,4 +36,11 @@ public record StockServerOrderResponseMessage(
                 origin, originId
         );
     }
+
+    /** DB 주문으로 응답 캐시 항목 만들기 (캐시 재구성용) */
+    public static StockServerOrderResponseMessage fromEntity(arile.toy.stocksystem.stockserver.order.entity.OrderEntity entity) {
+        return of(entity.getOrderId(), entity.getUsername(), entity.getStockCode(), entity.getOrderType(),
+                entity.getLeverageRatio(), entity.getOrderPrice(), entity.getOrderQuantity(), entity.getRemainingQuantity(),
+                entity.getOrderTime(), entity.getOrderExecutionType(), entity.getOrigin(), entity.getOriginId());
+    }
 }

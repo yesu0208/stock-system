@@ -113,7 +113,7 @@ class OtocoEntryTransactionalServiceTest {
 
         InOrder inOrder = inOrder(otocoRepository, accountCommandRecorder, stockServerOtocoResponseRepository, otocoResponseEventPublisher);
         inOrder.verify(otocoRepository).saveAndFlush(entity);
-        inOrder.verify(accountCommandRecorder).recordRefundCash("otoco:1:entry-refund", "user", 350_105L);
+        inOrder.verify(accountCommandRecorder).recordRefundCash(eq("otoco:1:entry-refund"), eq("user"), eq(350_105L), any());
         inOrder.verify(stockServerOtocoResponseRepository).delete("user", 1L);
         inOrder.verify(otocoResponseEventPublisher).publishEntryFailed(any(), eq(OtocoResultCode.ENTRY_FAILED));
         assertThat(entity.getOtocoStatus()).isEqualTo(OtocoStatus.CANCELED);
@@ -127,7 +127,7 @@ class OtocoEntryTransactionalServiceTest {
 
         sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY));
 
-        then(accountCommandRecorder).should().recordRefundCash("otoco:1:entry-refund", "user", 700_105L);
+        then(accountCommandRecorder).should().recordRefundCash(eq("otoco:1:entry-refund"), eq("user"), eq(700_105L), any());
         then(otocoResponseEventPublisher).should().publishEntryFailed(any(), eq(OtocoResultCode.ENTRY_FAILED));
     }
 
@@ -137,7 +137,7 @@ class OtocoEntryTransactionalServiceTest {
     void givenRefundRecordFails_whenTriggering_thenRethrowsForRollback() {
         givenEntity(OtocoStatus.WAITING_ENTRY);
         willThrow(new IllegalStateException("outbox insert failed"))
-                .given(accountCommandRecorder).recordRefundCash("otoco:1:entry-refund", "user", 700_105L);
+                .given(accountCommandRecorder).recordRefundCash(eq("otoco:1:entry-refund"), eq("user"), eq(700_105L), any());
 
         assertThatThrownBy(() -> sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY)))
                 .hasMessage("outbox insert failed");

@@ -16,6 +16,8 @@ import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,6 +49,9 @@ class LeverageLiquidationExecutorTest {
     // 청산 1건당 Redis 가용현금 반영을 한 번만 하도록 넘기는 반영 키 (포지션 ID = 1)
     private static final String LIQUIDATION_KEY = "account:applied:liquidation:1";
 
+    // 현금 원장: 실제 기록기 + 저장소 mock (저장된 줄을 확인)
+    @Mock private CashLedgerRepository cashLedgerRepository;
+
     @Mock private LeveragePositionRepository leveragePositionRepository;
     @Mock private LeverageLiquidationRepository leverageLiquidationRepository;
     @Mock private UserAccountRepository userAccountRepository;
@@ -61,6 +66,12 @@ class LeverageLiquidationExecutorTest {
 
     @InjectMocks
     private LeverageLiquidationExecutor executor;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpLedger() {
+        org.springframework.test.util.ReflectionTestUtils.setField(executor, "cashLedgerRecorder",
+                new CashLedgerRecorder(cashLedgerRepository));
+    }
 
     // ===================== fixture =====================
 

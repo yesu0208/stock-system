@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.alert.repository;
 
+import arile.toy.stocksystem.stockserver.common.cache.ResponseCacheSupport;
 import arile.toy.stocksystem.stockserver.alert.dto.StockServerAlertResponseMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -24,5 +25,13 @@ public class StockServerRedisAlertResponseRepository implements StockServerAlert
 
     private String key(String username) {
         return KEY_PREFIX + username;
+    }
+
+    // 알림은 날짜를 넘겨 유지되므로 TTL 없이 다시 맞추기만 함
+    @Override
+    public int rebuild(java.util.Collection<String> myStockCodes, java.util.List<StockServerAlertResponseMessage> open) {
+        return ResponseCacheSupport.rebuild(redisTemplate, KEY_PREFIX, myStockCodes, open,
+                StockServerAlertResponseMessage::username, m -> m.alertId().toString(),
+                StockServerAlertResponseMessage::stockCode, null);
     }
 }

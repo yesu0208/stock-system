@@ -11,6 +11,11 @@ public record OrderRequestEvent(
         Integer orderPrice,
         Integer orderQuantity,
         LeverageRatio leverageRatio,
-        OrderExecutionType orderExecutionType
+        OrderExecutionType orderExecutionType,
+        String clientOrderId
 ) {
+    public OrderRequestEvent(String username, String stockCode, OrderType orderType, Integer orderPrice,
+                             Integer orderQuantity, LeverageRatio leverageRatio, OrderExecutionType orderExecutionType) {
+        this(username, stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType, null);
+    }
 }

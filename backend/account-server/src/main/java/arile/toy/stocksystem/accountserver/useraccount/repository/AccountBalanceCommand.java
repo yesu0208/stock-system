@@ -52,4 +52,13 @@ public interface AccountBalanceCommand {
 
     /** 결과를 모르는 수량 예약 무효화 */
     boolean voidStockReservation(String username, String stockCode, int quantity, String requestId);
+
+    // ---------------------------------------------------------------- 정산 이전 예약의 늦은 환불 무시
+    // reservedAtMillis(예약 시각)가 계좌의 마지막 정산 시각(settledAt) 이하이면 정산이 이미 풀었으므로 잔고를 건드리지 않고 성공 처리
+    // (예약금은 계좌 합계라, 옛 예약의 환불을 빼면 오늘 새로 잡힌 다른 주문의 예약이 풀려 이중 사용이 가능해짐)
+
+    boolean refundReservedCash(String username, long amount, String requestId, Long reservedAtMillis);
+    boolean refundReservedStock(String username, String stockCode, int quantity, String requestId, Long reservedAtMillis);
+    boolean voidCashReservation(String username, long amount, String requestId, Long reservedAtMillis);
+    boolean voidStockReservation(String username, String stockCode, int quantity, String requestId, Long reservedAtMillis);
 }

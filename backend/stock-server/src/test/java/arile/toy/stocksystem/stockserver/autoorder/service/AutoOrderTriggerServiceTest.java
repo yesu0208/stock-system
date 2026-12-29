@@ -141,7 +141,7 @@ class AutoOrderTriggerServiceTest {
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
-        then(accountCommandRecorder).should().recordRefundCash("auto:1:trigger-refund", USERNAME, 695_104L);
+        then(accountCommandRecorder).should().recordRefundCash(eq("auto:1:trigger-refund"), eq(USERNAME), eq(695_104L), any());
         then(stockServerAutoOrderResponseRepository).should().delete(USERNAME, 1L);
         then(autoOrderResponseEventPublisher).should().publishTriggerFailure(dto, AutoOrderResultCode.TRIGGER_FAILED);
         then(autoOrderResponseEventPublisher).should(never()).publishTrigger(anyString());
@@ -159,8 +159,8 @@ class AutoOrderTriggerServiceTest {
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
-        then(accountCommandRecorder).should().recordRefundStock("auto:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
-        then(accountCommandRecorder).should().recordRefundStock("auto:2:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
+        then(accountCommandRecorder).should().recordRefundStock(eq("auto:1:trigger-refund"), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
+        then(accountCommandRecorder).should().recordRefundStock(eq("auto:2:trigger-refund"), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), any());
     }
 
     @DisplayName("보상 환불 기록이 실패해도(DB 장애) 발동 실패 알림은 보낸다")
@@ -171,7 +171,7 @@ class AutoOrderTriggerServiceTest {
         givenTriggerable(1L);
         given(orderService.registerOrder(any(), eq(true))).willThrow(new IllegalStateException("fail"));
         willThrow(new IllegalStateException("outbox insert failed"))
-                .given(accountCommandRecorder).recordRefundCash(anyString(), anyString(), anyLong());
+                .given(accountCommandRecorder).recordRefundCash(anyString(), anyString(), anyLong(), any());
 
         sut.getExternalTickMessageAndTrigger(tick(70_000));
 
@@ -234,7 +234,7 @@ class AutoOrderTriggerServiceTest {
 
         assertThatCode(() -> sut.getExternalTickMessageAndTrigger(tick(70_000))).doesNotThrowAnyException();
 
-        then(accountCommandRecorder).should().recordRefundStock("auto:1:trigger-refund", USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+        then(accountCommandRecorder).should().recordRefundStock(eq("auto:1:trigger-refund"), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
         then(autoOrderResponseEventPublisher).should().publishTriggerFailure(dto, AutoOrderResultCode.TRIGGER_FAILED);
     }
 

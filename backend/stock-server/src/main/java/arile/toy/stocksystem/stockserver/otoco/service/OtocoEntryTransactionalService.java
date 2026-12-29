@@ -75,7 +75,7 @@ public class OtocoEntryTransactionalService {
         // CANCELED 변경과 같은 트랜잭션에서 환불 명령을 기록 (같이 커밋·같이 롤백)
         // HTTP 로 바로 환불하면 실패 시 'CRITICAL' 로그만 남고 예약금이 묶인다 → outbox 로 기록
         accountCommandRecorder.recordRefundCash("otoco:" + entity.getOtocoId() + ":entry-refund",
-                entity.getUsername(), refundAmount);
+                entity.getUsername(), refundAmount, entity.getOrderTime());
 
         try {
             stockServerOtocoResponseRepository.delete(entity.getUsername(), entity.getOtocoId());

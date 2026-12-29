@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.util.List;
 import java.util.Optional;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -55,6 +56,7 @@ public class OrderService {
 
         // 예약 요청 ID: 같은 주문 요청이면 같은 ID → account-server 가 한 번만 예약
         String reserveRequestId = resolveReserveRequestId(request);
+        Instant reservedAt = Instant.now();   // 무효화 시 정산 전후 판단용 (예약 직전 시각)
 
         long orderAmount = (long) request.orderPrice() * request.orderQuantity();
         LeverageRatio leverageRatio = request.leverageRatio() == null ? LeverageRatio.SPOT : request.leverageRatio();
@@ -120,7 +122,8 @@ public class OrderService {
             // 커밋 전에 큐에 넣으면, 커밋이 실패했을 때 DB 에 없는 '유령 주문'이 큐에 남는다
             //       → 매 틱 "Order not found" 로 체결 실패 → 다시 큐에 넣기를 반복해 같은 쪽 매칭이 계속 막힘
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                registerAfterCommit(savedOrder, request, fromAutoOrder, leverageRatio, reserveAmount, reserveRequestId);
+                registerAfterCommit(savedOrder, request, fromAutoOrder, leverageRatio, reserveAmount, reserveRequestId,
+                        reservedAt);
                 return savedOrder;
             }
 
@@ -135,7 +138,8 @@ public class OrderService {
                         request.username(), request.clientOrderId());
                 return replyExisting(duplicated.get());
             }
-            compensateFailedRegistration(request, fromAutoOrder, leverageRatio, reserveAmount, reserveRequestId, savedOrder, e);
+            compensateFailedRegistration(request, fromAutoOrder, leverageRatio, reserveAmount, reserveRequestId,
+                    reservedAt, savedOrder, e);
             throw e;
         } catch (Exception e) {
             // 저장 이후 단계(대기열 등록·브로드캐스트)에서 실패한 경우,
@@ -152,7 +156,7 @@ public class OrderService {
             }
 
             if (!fromAutoOrder) {
-                refundReservation(request, leverageRatio, reserveAmount, reserveRequestId);
+                refundReservation(request, leverageRatio, reserveAmount, reserveRequestId, reservedAt);
             }
             orderResponseEventPublisher.publishError(request, OrderErrorCode.INTERNAL_ERROR);
             throw e;
@@ -178,7 +182,7 @@ public class OrderService {
      */
     private void registerAfterCommit(OrderEntity savedOrder, StockServerOrderRequestEvent request,
                                      boolean fromAutoOrder, LeverageRatio leverageRatio, long reserveAmount,
-                                     String reserveRequestId) {
+                                     String reserveRequestId, Instant reservedAt) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -196,7 +200,7 @@ public class OrderService {
                 if (status == STATUS_ROLLED_BACK && !fromAutoOrder) {
                     log.warn("Outer transaction rolled back after order registration. Refunding reservation. orderId={}",
                             savedOrder.getOrderId());
-                    refundReservation(request, leverageRatio, reserveAmount, reserveRequestId);
+                    refundReservation(request, leverageRatio, reserveAmount, reserveRequestId, reservedAt);
                 }
             }
         });
@@ -209,19 +213,19 @@ public class OrderService {
      * 별도 트랜잭션으로 바로 커밋되므로 바깥 트랜잭션 롤백·완료 콜백 안에서도 안전하다.
      */
     private void refundReservation(StockServerOrderRequestEvent request, LeverageRatio leverageRatio, long reserveAmount,
-                                   String reserveRequestId) {
+                                   String reserveRequestId, Instant reservedAt) {
         if (request.orderType() == OrderType.BUY) {
-            accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
+            accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount, reservedAt);
         } else {
             accountCommandRecorder.recordVoidStock(reserveRequestId, request.username(), request.stockCode(),
-                    leverageRatio, request.orderQuantity());
+                    leverageRatio, request.orderQuantity(), reservedAt);
         }
     }
 
     // 중복 저장 충돌 이외의 이유로 저장에 실패한 경우의 정리 (일반 예외 경로와 같음)
     private void compensateFailedRegistration(StockServerOrderRequestEvent request, boolean fromAutoOrder,
                                               LeverageRatio leverageRatio, long reserveAmount, String reserveRequestId,
-                                              OrderEntity savedOrder, Exception e) {
+                                              Instant reservedAt, OrderEntity savedOrder, Exception e) {
         if (savedOrder != null) {
             try {
                 orderQueueRegistry.orderCancel(savedOrder.getOrderId(), savedOrder.getStockCode());
@@ -232,7 +236,7 @@ public class OrderService {
             }
         }
         if (!fromAutoOrder) {
-            refundReservation(request, leverageRatio, reserveAmount, reserveRequestId);
+            refundReservation(request, leverageRatio, reserveAmount, reserveRequestId, reservedAt);
         }
         orderResponseEventPublisher.publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
@@ -363,5 +367,17 @@ public class OrderService {
     @Transactional
     public List<OrderEntity> findAllUnfilledOrders(List<String> stockCodes) {
         return orderRepository.findAllUnfilled(stockCodes);
+    }
+
+    /** warmup 용: 오늘 접수분만 */
+    @Transactional(readOnly = true)
+    public List<OrderEntity> findAllUnfilledOrdersSince(List<String> stockCodes, java.time.Instant since) {
+        return orderRepository.findAllUnfilledSince(stockCodes, since);
+    }
+
+    /** 장 전 정리 용: 전날까지 접수돼 남은 것 */
+    @Transactional(readOnly = true)
+    public List<OrderEntity> findAllUnfilledOrdersBefore(List<String> stockCodes, java.time.Instant before) {
+        return orderRepository.findAllUnfilledBefore(stockCodes, before);
     }
 }

@@ -16,6 +16,10 @@ import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUp
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.userstock.entity.UserStockEntity;
 import arile.toy.stocksystem.accountserver.userstock.repository.UserStockRepository;
+import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
+import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
+import arile.toy.stocksystem.accountserver.ledger.entity.LedgerRefType;
+import arile.toy.stocksystem.accountserver.ledger.entity.CashLedgerEntity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -29,6 +33,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +57,9 @@ class TradeExecutionApplyServiceTest {
     // 체결별 Redis '반영 완료' 키 (fixture 의 tradeId = 1)
     private static final String APPLIED_KEY = "account:applied:trade:" + STOCK_CODE + ":1";
 
+    // 현금 원장: 실제 기록기 + 저장소 mock (저장된 줄을 확인)
+    @Mock private CashLedgerRepository cashLedgerRepository;
+
     @Mock private UserAccountRepository userAccountRepository;
     @Mock private UserStockRepository userStockRepository;
     @Mock private TradeCommand tradeCommand;
@@ -64,6 +72,12 @@ class TradeExecutionApplyServiceTest {
 
     @InjectMocks
     private TradeExecutionApplyService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpLedger() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "cashLedgerRecorder",
+                new CashLedgerRecorder(cashLedgerRepository));
+    }
 
     // ===================== fixture =====================
 
@@ -488,6 +502,79 @@ class TradeExecutionApplyServiceTest {
                     .isInstanceOf(IllegalStateException.class);
 
             verifyNoInteractions(userRankRepository, accountUpdateEventPublisher);
+        }
+    }
+
+    // ===================== 현금 원장·체결별 정산 내역 =====================
+
+    @Nested
+    @DisplayName("apply: 현금 원장과 정산 내역")
+    class Ledger {
+
+        @SuppressWarnings("unchecked")
+        private List<CashLedgerEntity> savedLedgerRows() {
+            ArgumentCaptor<Iterable<CashLedgerEntity>> captor = ArgumentCaptor.forClass(Iterable.class);
+            verify(cashLedgerRepository).saveAll(captor.capture());
+            List<CashLedgerEntity> rows = new java.util.ArrayList<>();
+            captor.getValue().forEach(rows::add);
+            return rows;
+        }
+
+        private AppliedTradeEntity savedApplied() {
+            ArgumentCaptor<AppliedTradeEntity> captor = ArgumentCaptor.forClass(AppliedTradeEntity.class);
+            verify(appliedTradeRepository).saveAndFlush(captor.capture());
+            return captor.getValue();
+        }
+
+        @Test
+        @DisplayName("현물 매수: 체결 대금(−)·수수료(−)를 원장에 남기고 정산 내역(수수료)을 반영 기록에 남긴다")
+        void spotBuy_recordsLedgerAndSettlement() {
+            TradeExecutedEvent event = event(TradeType.BUY, LeverageRatio.SPOT, 70_000, 69_000, 10, 105L);
+            given(tradeCostCalculator.calculateFee(690_000L)).willReturn(103L);
+            givenAccount(1_000_000L);
+            givenStock(null);
+            given(tradeCommand.applyBuyTrade(anyString(), anyString(), anyInt(),
+                    anyLong(), anyLong(), anyInt(), anyLong(), anyLong(), anyString())).willReturn(true);
+            givenRank(true);
+
+            service.apply(event);
+
+            List<CashLedgerEntity> rows = savedLedgerRows();
+            assertThat(rows).extracting(CashLedgerEntity::getRefType, CashLedgerEntity::getAmount, CashLedgerEntity::getBalanceAfter)
+                    .containsExactly(
+                            org.assertj.core.groups.Tuple.tuple(LedgerRefType.TRADE, -690_000L, 310_000L),
+                            org.assertj.core.groups.Tuple.tuple(LedgerRefType.FEE, -103L, 309_897L));
+            assertThat(rows).allMatch(r -> r.getRefId().equals("trade:" + STOCK_CODE + ":1"));
+
+            AppliedTradeEntity applied = savedApplied();
+            assertThat(applied.getFee()).isEqualTo(103L);
+            assertThat(applied.getTax()).isZero();
+            assertThat(applied.getRealizedPnl()).isNull();
+            assertThat(applied.getTradeType()).isEqualTo("BUY");
+        }
+
+        @Test
+        @DisplayName("현물 매도: 대금(+)·수수료(−)·세금(−)을 남기고 실현손익 = 대금 − 팔린 원가 − 수수료 − 세금")
+        void spotSell_recordsLedgerAndRealizedPnl() {
+            TradeExecutedEvent event = event(TradeType.SELL, LeverageRatio.SPOT, 70_000, 71_000, 4, null);
+            given(tradeCostCalculator.calculateFee(284_000L)).willReturn(42L);
+            given(tradeCostCalculator.calculateTax(284_000L)).willReturn(511L);
+            givenAccount(100_000L);
+            givenStock(UserStockEntity.of(USERNAME, STOCK_CODE, 700_000L, 700_100L, 10));
+            given(tradeCommand.applySellTrade(anyString(), anyString(), anyInt(),
+                    anyLong(), anyLong(), anyLong(), anyString())).willReturn(true);
+            givenRank(true);
+
+            service.apply(event);
+
+            assertThat(savedLedgerRows()).extracting(CashLedgerEntity::getRefType, CashLedgerEntity::getAmount, CashLedgerEntity::getBalanceAfter)
+                    .containsExactly(
+                            org.assertj.core.groups.Tuple.tuple(LedgerRefType.TRADE, 284_000L, 384_000L),
+                            org.assertj.core.groups.Tuple.tuple(LedgerRefType.FEE, -42L, 383_958L),
+                            org.assertj.core.groups.Tuple.tuple(LedgerRefType.TAX, -511L, 383_447L));
+
+            // 팔린 원가 = 700,100 × 4/10 = 280,040 → 284,000 − 280,040 − 42 − 511 = 3,407
+            assertThat(savedApplied().getRealizedPnl()).isEqualTo(3_407L);
         }
     }
 

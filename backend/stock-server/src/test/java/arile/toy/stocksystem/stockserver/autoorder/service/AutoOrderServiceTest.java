@@ -154,7 +154,7 @@ class AutoOrderServiceTest {
             assertThat(captor.getValue().getAutoOrderStatus()).isEqualTo(AutoOrderStatus.CANCELED);
 
             then(autoOrderQueueRegistry).should().autoOrderCancel(1L, STOCK_CODE);
-            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE));
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE), any());
             then(autoOrderResponseEventPublisher).should().publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
             then(stockServerAutoOrderResponseRepository).shouldHaveNoInteractions();
         }
@@ -170,7 +170,7 @@ class AutoOrderServiceTest {
 
             then(autoOrderRepository).should(times(1)).save(any());
             then(autoOrderQueueRegistry).shouldHaveNoInteractions();
-            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10));
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), any());
         }
 
         @DisplayName("저장 실패 시 현물 매도는 보유 주식을 환불한다")
@@ -182,7 +182,7 @@ class AutoOrderServiceTest {
 
             assertThatThrownBy(() -> sut.registerAutoOrder(request)).isInstanceOf(IllegalStateException.class);
 
-            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10));
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
         }
 
         @DisplayName("등록 후 Redis 응답 저장이 실패해도 예외 없이 응답을 발행한다 (재시도로 인한 중복 등록 방지)")
@@ -218,7 +218,7 @@ class AutoOrderServiceTest {
 
             // 취소 처리가 대기열 제거에서 실패했으므로 CANCELED 저장까지 가지 않음 (최초 저장 1번만)
             then(autoOrderRepository).should(times(1)).save(any(AutoOrderEntity.class));
-            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE));
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(SPOT_RESERVE), any());
             then(autoOrderResponseEventPublisher).should().publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
         }
     }

@@ -128,10 +128,10 @@ public class AutoOrderTriggerService {
             if (autoOrderDto.autoOrderType() == AutoOrderType.BUY) {
                 long orderAmount = (long) autoOrderDto.orderPrice() * autoOrderDto.orderQuantity();
                 long refundAmount = reserveAmountCalculator.calculateReserveAmount(autoOrderDto.leverageRatio(), orderAmount);
-                accountCommandRecorder.recordRefundCash(requestId, autoOrderDto.username(), refundAmount);
+                accountCommandRecorder.recordRefundCash(requestId, autoOrderDto.username(), refundAmount, autoOrderDto.orderTime());
             } else {
                 accountCommandRecorder.recordRefundStock(requestId, autoOrderDto.username(), autoOrderDto.stockCode(),
-                        autoOrderDto.leverageRatio(), autoOrderDto.orderQuantity());
+                        autoOrderDto.leverageRatio(), autoOrderDto.orderQuantity(), autoOrderDto.orderTime());
             }
         } catch (Exception e) {
             // 기록 실패 = DB 장애. 예약분은 장 마감 정산이 풀어 주지만 수동 확인이 필요하므로 요청 ID 를 남김

@@ -12,6 +12,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import arile.toy.stocksystem.stockserver.common.time.MarketDay;
 
 @Component
 @RequiredArgsConstructor
@@ -31,7 +32,7 @@ public class AutoOrderQueueWarmupRunner {
         }
 
         List<AutoOrderEntity> activeAutoOrders =
-                autoOrderService.findAllUntriggeredAutoOrders(myStockCodes);
+                autoOrderService.findAllUntriggeredAutoOrdersSince(myStockCodes, MarketDay.startOfToday());
 
         for (AutoOrderEntity autoOrder : activeAutoOrders) {
             autoOrderQueueRegistry.autoOrderEnqueue(AutoOrderDto.fromEntity(autoOrder));

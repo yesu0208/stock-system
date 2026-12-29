@@ -112,10 +112,18 @@ public class RedisAccountBalanceCommand implements AccountBalanceCommand {
 
     @Override
     public boolean refundReservedCash(String username, long amount, String requestId) {
+        return refundReservedCash(username, amount, requestId, null);
+    }
+
+    // 반환 3(정산 이전 예약 → 할 일 없음)도 처리 완료로 봄
+    @Override
+    public boolean refundReservedCash(String username, long amount, String requestId, Long reservedAtMillis) {
         if (requestId == null) {
             return refundReservedCash(username, amount);
         }
-        return executeWithRequest(refundCashScript, username, requestId, String.valueOf(amount));
+        Long result = executeWithRequestRaw(refundCashScript, username, requestId, reservedAtMillis,
+                String.valueOf(amount));
+        return isRefundDone(result);
     }
 
     @Override
@@ -128,10 +136,18 @@ public class RedisAccountBalanceCommand implements AccountBalanceCommand {
 
     @Override
     public boolean refundReservedStock(String username, String stockCode, int quantity, String requestId) {
+        return refundReservedStock(username, stockCode, quantity, requestId, null);
+    }
+
+    @Override
+    public boolean refundReservedStock(String username, String stockCode, int quantity, String requestId,
+                                       Long reservedAtMillis) {
         if (requestId == null) {
             return refundReservedStock(username, stockCode, quantity);
         }
-        return executeWithRequest(refundStockScript, username, requestId, String.valueOf(quantity), stockCode);
+        Long result = executeWithRequestRaw(refundStockScript, username, requestId, reservedAtMillis,
+                String.valueOf(quantity), stockCode);
+        return isRefundDone(result);
     }
 
     @Override
@@ -145,29 +161,67 @@ public class RedisAccountBalanceCommand implements AccountBalanceCommand {
 
     @Override
     public boolean voidCashReservation(String username, long amount, String requestId) {
+        return voidCashReservation(username, amount, requestId, null);
+    }
+
+    @Override
+    public boolean voidCashReservation(String username, long amount, String requestId, Long reservedAtMillis) {
         Long result = redisTemplate.execute(
                 voidCashReservationScript,
                 List.of(key(username), AccountRequestKey.of(requestId), AccountRequestKey.voidOf(requestId)),
-                String.valueOf(amount), String.valueOf(AccountRequestKey.TTL_SECONDS));
+                (Object[]) withOptional(reservedAtMillis,
+                        String.valueOf(amount), String.valueOf(AccountRequestKey.TTL_SECONDS)));
         return result != null && result >= 1L;
     }
 
     @Override
     public boolean voidStockReservation(String username, String stockCode, int quantity, String requestId) {
+        return voidStockReservation(username, stockCode, quantity, requestId, null);
+    }
+
+    @Override
+    public boolean voidStockReservation(String username, String stockCode, int quantity, String requestId,
+                                        Long reservedAtMillis) {
         Long result = redisTemplate.execute(
                 voidStockReservationScript,
                 List.of(key(username), AccountRequestKey.of(requestId), AccountRequestKey.voidOf(requestId)),
-                String.valueOf(quantity), stockCode, String.valueOf(AccountRequestKey.TTL_SECONDS));
+                (Object[]) withOptional(reservedAtMillis,
+                        String.valueOf(quantity), stockCode, String.valueOf(AccountRequestKey.TTL_SECONDS)));
         return result != null && result >= 1L;
     }
 
     /** KEYS = [계좌, 요청 결과 키], ARGV = [args..., TTL] */
     private boolean executeWithRequest(DefaultRedisScript<Long> script, String username, String requestId, String... args) {
-        String[] argv = new String[args.length + 1];
+        Long result = executeWithRequestRaw(script, username, requestId, null, args);
+        return result != null && result == 1L;
+    }
+
+    /** KEYS = [계좌, 요청 결과 키], ARGV = [args..., TTL, (예약 시각 — 있을 때만)] */
+    private Long executeWithRequestRaw(DefaultRedisScript<Long> script, String username, String requestId,
+                                       Long reservedAtMillis, String... args) {
+        String[] argv = new String[args.length + (reservedAtMillis == null ? 1 : 2)];
         System.arraycopy(args, 0, argv, 0, args.length);
         argv[args.length] = String.valueOf(AccountRequestKey.TTL_SECONDS);
-        Long result = redisTemplate.execute(script, List.of(key(username), AccountRequestKey.of(requestId)), (Object[]) argv);
-        return result != null && result == 1L;
+        if (reservedAtMillis != null) {
+            argv[args.length + 1] = String.valueOf(reservedAtMillis);
+        }
+        return redisTemplate.execute(script, List.of(key(username), AccountRequestKey.of(requestId)), (Object[]) argv);
+    }
+
+    /** 무효화 스크립트용: 고정 인자 뒤에 예약 시각을 붙임 (없으면 그대로) */
+    private static String[] withOptional(Long reservedAtMillis, String... args) {
+        if (reservedAtMillis == null) {
+            return args;
+        }
+        String[] result = new String[args.length + 1];
+        System.arraycopy(args, 0, result, 0, args.length);
+        result[args.length] = String.valueOf(reservedAtMillis);
+        return result;
+    }
+
+    /** 환불 결과: 1 = 환불함, 3 = 정산 이전 예약이라 할 일 없음 → 둘 다 처리 완료 */
+    private static boolean isRefundDone(Long result) {
+        return result != null && (result == 1L || result == 3L);
     }
 
     private static boolean isApplied(Long result) {

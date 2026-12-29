@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -39,6 +40,7 @@ public class AutoOrderService {
 
         // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
         String reserveRequestId = AccountApiClient.newRequestId("auto-reserve");
+        Instant reservedAt = Instant.now();   // 무효화 시 정산 전후 판단용
 
         if (request.autoOrderType() == AutoOrderType.BUY) {
             boolean reserved = accountApiClient
@@ -91,10 +93,10 @@ public class AutoOrderService {
 
             // 예약 무효화를 outbox 에 기록 (별도 트랜잭션으로 바로 커밋, 전송은 outbox 전송기가 재시도)
             if (request.autoOrderType() == AutoOrderType.BUY) {
-                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
+                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount, reservedAt);
             } else {
                 accountCommandRecorder.recordVoidStock(reserveRequestId, request.username(), request.stockCode(),
-                        leverageRatio, request.orderQuantity());
+                        leverageRatio, request.orderQuantity(), reservedAt);
             }
             autoOrderResponseEventPublisher.publishError(request, AutoOrderResultCode.INTERNAL_ERROR);
             throw e;
@@ -179,5 +181,17 @@ public class AutoOrderService {
     @Transactional
     public List<AutoOrderEntity> findAllUntriggeredAutoOrders(List<String> stockCodes) {
         return autoOrderRepository.findAllUntriggered(stockCodes);
+    }
+
+    /** warmup 용: 오늘 접수분만 */
+    @Transactional(readOnly = true)
+    public List<AutoOrderEntity> findAllUntriggeredAutoOrdersSince(List<String> stockCodes, java.time.Instant since) {
+        return autoOrderRepository.findAllUntriggeredSince(stockCodes, since);
+    }
+
+    /** 장 전 정리 용: 전날까지 접수돼 남은 것 */
+    @Transactional(readOnly = true)
+    public List<AutoOrderEntity> findAllUntriggeredAutoOrdersBefore(List<String> stockCodes, java.time.Instant before) {
+        return autoOrderRepository.findAllUntriggeredBefore(stockCodes, before);
     }
 }

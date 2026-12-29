@@ -31,6 +31,29 @@ public interface AutoOrderRepository extends JpaRepository<AutoOrderEntity, Long
 
     List<AutoOrderEntity> findAllByAutoOrderStatusInAndStockCodeIn(List<AutoOrderStatus> statuses, List<String> stockCodes);
 
+    /**
+     * warmup 용: since(오늘 0시 KST) 이후 접수분만 메모리에 올림.
+     * 날짜로 걸러, 마감 정리에 실패한 전날 항목이 다음 날 다시 매칭·발동 대상이 되지 않게 함
+     */
+    default List<AutoOrderEntity> findAllUntriggeredSince(List<String> stockCodes, Instant since) {
+        return findAllByAutoOrderStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(openStatusesAutoOrderEntity(), stockCodes, since);
+    }
+
+    /** 장 전 정리 용: before 이전에 접수돼 아직 열린 항목 (마감 정리 실패분) */
+    default List<AutoOrderEntity> findAllUntriggeredBefore(List<String> stockCodes, Instant before) {
+        return findAllByAutoOrderStatusInAndStockCodeInAndOrderTimeLessThan(openStatusesAutoOrderEntity(), stockCodes, before);
+    }
+
+    private static List<AutoOrderStatus> openStatusesAutoOrderEntity() {
+        return Arrays.stream(AutoOrderStatus.values())
+                .filter(AutoOrderStatus::isOpen)
+                .toList();
+    }
+
+    List<AutoOrderEntity> findAllByAutoOrderStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(List<AutoOrderStatus> statuses, List<String> stockCodes, Instant since);
+
+    List<AutoOrderEntity> findAllByAutoOrderStatusInAndStockCodeInAndOrderTimeLessThan(List<AutoOrderStatus> statuses, List<String> stockCodes, Instant before);
+
     @Query("""
             select a from AutoOrderEntity a
             where a.username = :username

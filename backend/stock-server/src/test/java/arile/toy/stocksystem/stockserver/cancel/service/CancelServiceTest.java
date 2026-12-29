@@ -116,6 +116,17 @@ class CancelServiceTest {
                     e.success() && e.errorCode() == null && e.orderId().equals(ORDER_ID)));
         }
 
+        @DisplayName("환불 명령에 주문 접수 시각(=예약 시각)을 담는다 → 정산 이후 늦게 도착하면 account 가 무시")
+        @Test
+        void givenOpenOrder_whenCancelling_thenRecordsReservationTime() {
+            OrderEntity order = order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null);
+            givenUserCancel(order, OrderStatus.OPEN);
+
+            sut.registerCancel(request());
+
+            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 700_105L, order.getOrderTime());
+        }
+
         @DisplayName("부분 체결된 매수 주문은 남은 잔량 금액 + 남은 수수료만 환불한다")
         @Test
         void givenPartialSpotBuy_whenCancelling_thenRefundsRemainingOnly() {
@@ -124,7 +135,7 @@ class CancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 280_042L);
+            then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(280_042L), any());
         }
 
         @DisplayName("레버리지 매수 주문은 저장된 남은 증거금 + 남은 수수료를 환불한다")
@@ -134,7 +145,7 @@ class CancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 140_042L);
+            then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(140_042L), any());
         }
 
         @DisplayName("저장된 증거금이 없는 레버리지 매수 주문(이전 데이터)은 잔량 금액으로 증거금을 계산해 환불한다")
@@ -145,7 +156,7 @@ class CancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 140_000L);
+            then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(140_000L), any());
         }
 
         @DisplayName("현물 매도 주문은 남은 수량만큼 보유 주식을 환불한다")
@@ -155,8 +166,8 @@ class CancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 7);
-            then(accountCommandRecorder).should(never()).recordRefundCash(anyString(), anyString(), anyLong());
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(7), any());
+            then(accountCommandRecorder).should(never()).recordRefundCash(anyString(), anyString(), anyLong(), any());
             then(queuePositionBroadcastService).should().broadcast(STOCK_CODE, OrderType.SELL);
         }
 
@@ -167,7 +178,7 @@ class CancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.X2, 7);
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(7), any());
         }
 
         @DisplayName("취소 기록·OTOCO 반영 뒤 환불 명령을 기록하고, 그다음(커밋 뒤) 대기열에서 제거한다")
@@ -180,7 +191,7 @@ class CancelServiceTest {
             InOrder inOrder = inOrder(cancelRepository, otocoOrderLifecycleListener, accountCommandRecorder, orderQueueRegistry);
             inOrder.verify(cancelRepository).save(any(CancelEntity.class));
             inOrder.verify(otocoOrderLifecycleListener).onOrderCanceled(ORDER_ID);
-            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(700_105L), any());
             inOrder.verify(orderQueueRegistry).orderCancel(ORDER_ID, STOCK_CODE);
         }
 
@@ -189,7 +200,7 @@ class CancelServiceTest {
         void givenRefundFails_whenCancelling_thenPublishesErrorAndRethrows() {
             givenUserCancel(order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN);
             willThrow(new IllegalStateException("outbox insert failed"))
-                    .given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
+                    .given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(700_105L), any());
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
@@ -207,7 +218,7 @@ class CancelServiceTest {
         void givenStockRefundFails_whenCancelling_thenRethrows() {
             givenUserCancel(order(OrderType.SELL, LeverageRatio.SPOT, 7, null, null), OrderStatus.OPEN);
             willThrow(new IllegalStateException("outbox insert failed"))
-                    .given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 7);
+                    .given(accountCommandRecorder).recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(7), any());
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
@@ -250,7 +261,7 @@ class CancelServiceTest {
             try {
                 sut.registerCancel(request());
 
-                then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 700_105L);
+                then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(700_105L), any());
                 then(orderQueueRegistry).shouldHaveNoInteractions();
                 then(cancelResponseEventPublisher).shouldHaveNoInteractions();
 
@@ -327,7 +338,7 @@ class CancelServiceTest {
                     .willReturn(UpdateOrderStatusResult.of(
                             order(OrderType.BUY, LeverageRatio.SPOT, 10, 105L, null), OrderStatus.OPEN));
             willThrow(new IllegalStateException("outbox insert failed"))
-                    .given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 700_105L);
+                    .given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(700_105L), any());
 
             assertThatThrownBy(() -> sut.forceCancel(ORDER_ID)).isInstanceOf(IllegalStateException.class);
 

@@ -51,4 +51,23 @@ class RedisOrderRequestEventPublisherTest {
                 "leverageRatio", "X2",
                 "orderExecutionType", "LIMIT"));
     }
+
+    @Test
+    @DisplayName("요청 ID 가 있으면 clientOrderId 필드로 함께 싣는다")
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void publishOrderWithClientOrderId() {
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        StreamOperations<String, Object, Object> streamOps = mock(StreamOperations.class);
+        doReturn(streamOps).when(redisTemplate).opsForStream();
+        RedisOrderStreamShardResolver shardResolver = mock(RedisOrderStreamShardResolver.class);
+        given(shardResolver.resolveStreamKey("005930")).willReturn("order-events-A");
+        given(streamOps.add(any(MapRecord.class))).willReturn(RecordId.of("1-0"));
+
+        new RedisOrderRequestEventPublisher(redisTemplate, shardResolver).publishOrder(new OrderRequestEvent(
+                "user1", "005930", OrderType.BUY, 70_000, 10, LeverageRatio.X2, OrderExecutionType.LIMIT, "c-1"));
+
+        ArgumentCaptor<MapRecord> captor = ArgumentCaptor.forClass(MapRecord.class);
+        verify(streamOps).add(captor.capture());
+        assertThat((Map<Object, Object>) captor.getValue().getValue()).containsEntry("clientOrderId", "c-1");
+    }
 }

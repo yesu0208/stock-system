@@ -130,10 +130,12 @@ class AccountBalanceControllerTest {
     @ValueSource(booleans = {true, false})
     @DisplayName("POST /{username}/refund-cash: 예약 현금을 환불하고 성공 시에만 이벤트를 발행한다")
     void refundCash(boolean success) throws Exception {
-        given(accountBalanceCommand.refundReservedCash(USERNAME, 30000L, "order:1:cancel-refund")).willReturn(success);
+        // 예약 시각(reservedAt)을 함께 넘김 → 마지막 정산 이전 예약이면 account 가 잔고를 건드리지 않음
+        given(accountBalanceCommand.refundReservedCash(USERNAME, 30000L, "order:1:cancel-refund", 1_766_000_000_000L))
+                .willReturn(success);
 
         expectSuccess(postJson("/refund-cash", """
-                {"amount": 30000, "requestId": "order:1:cancel-refund"}
+                {"amount": 30000, "requestId": "order:1:cancel-refund", "reservedAt": 1766000000000}
                 """), success);
 
         verifyPublished(success);
@@ -190,7 +192,7 @@ class AccountBalanceControllerTest {
     @ValueSource(booleans = {true, false})
     @DisplayName("POST /{username}/refund-stock: 예약 주식을 환불하고 성공 시에만 이벤트를 발행한다")
     void refundStock(boolean success) throws Exception {
-        given(accountBalanceCommand.refundReservedStock(USERNAME, STOCK_CODE, 4, "order:1:cancel-refund"))
+        given(accountBalanceCommand.refundReservedStock(USERNAME, STOCK_CODE, 4, "order:1:cancel-refund", null))
                 .willReturn(success);
 
         expectSuccess(postJson("/refund-stock", """
@@ -254,7 +256,7 @@ class AccountBalanceControllerTest {
     @DisplayName("POST /{username}/refund-leverage-stock: 레버리지 예약 수량을 환불하고 성공 시에만 이벤트를 발행한다")
     void refundLeverageStock(boolean success) throws Exception {
         given(leveragePositionApplyService.refundReservedLeverageStock(
-                USERNAME, STOCK_CODE, LeverageRatio.X1_5, 2, "order:1:cancel-refund")).willReturn(success);
+                USERNAME, STOCK_CODE, LeverageRatio.X1_5, 2, "order:1:cancel-refund", null)).willReturn(success);
 
         expectSuccess(postJson("/refund-leverage-stock", """
                 {"stockCode": "005930", "leverageRatio": "X1_5", "quantity": 2, "requestId": "order:1:cancel-refund"}
@@ -273,10 +275,10 @@ class AccountBalanceControllerTest {
         @Test
         @DisplayName("현금 예약 무효화는 Redis Lua 로 처리한다")
         void voidCash() throws Exception {
-            given(accountBalanceCommand.voidCashReservation(USERNAME, 70000L, REQUEST_ID)).willReturn(true);
+            given(accountBalanceCommand.voidCashReservation(USERNAME, 70000L, REQUEST_ID, 1_766_000_000_000L)).willReturn(true);
 
             expectSuccess(postJson("/void-reservation", """
-                    {"requestId": "order-reserve:user1:c-1", "type": "CASH", "amount": 70000}
+                    {"requestId": "order-reserve:user1:c-1", "type": "CASH", "amount": 70000, "reservedAt": 1766000000000}
                     """), true);
 
             verifyPublished(true);
@@ -286,7 +288,7 @@ class AccountBalanceControllerTest {
         @Test
         @DisplayName("현물 수량 예약 무효화는 종목코드·수량을 넘긴다")
         void voidStock() throws Exception {
-            given(accountBalanceCommand.voidStockReservation(USERNAME, STOCK_CODE, 10, REQUEST_ID)).willReturn(true);
+            given(accountBalanceCommand.voidStockReservation(USERNAME, STOCK_CODE, 10, REQUEST_ID, null)).willReturn(true);
 
             expectSuccess(postJson("/void-reservation", """
                     {"requestId": "order-reserve:user1:c-1", "type": "STOCK", "stockCode": "005930", "quantity": 10}
@@ -297,7 +299,7 @@ class AccountBalanceControllerTest {
         @DisplayName("레버리지 수량 예약 무효화는 DB 서비스로 넘긴다")
         void voidLeverageStock() throws Exception {
             given(leveragePositionApplyService.voidLeverageStockReservation(
-                    USERNAME, STOCK_CODE, LeverageRatio.X2, 5, REQUEST_ID)).willReturn(true);
+                    USERNAME, STOCK_CODE, LeverageRatio.X2, 5, REQUEST_ID, null)).willReturn(true);
 
             expectSuccess(postJson("/void-reservation", """
                     {"requestId": "order-reserve:user1:c-1", "type": "LEVERAGE_STOCK",

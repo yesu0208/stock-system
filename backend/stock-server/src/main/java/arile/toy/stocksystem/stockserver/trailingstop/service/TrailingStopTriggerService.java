@@ -121,7 +121,7 @@ public class TrailingStopTriggerService {
             if (refund > 0) {
                 String diffRequestId = "trailing:" + dto.trailingStopId() + ":trigger-diff";
                 try {
-                    accountCommandRecorder.recordRefundCash(diffRequestId, dto.username(), refund);
+                    accountCommandRecorder.recordRefundCash(diffRequestId, dto.username(), refund, dto.orderTime());
                 } catch (Exception e) {
                     // 기록 실패 = DB 장애. 차액은 장 마감 정산이 풀어 주므로 주문 등록은 계속 진행 (수동 확인용 로그)
                     log.error("CRITICAL: trailing stop trigger diff refund record failed. requestId={}, refund={}",
@@ -161,10 +161,10 @@ public class TrailingStopTriggerService {
             if (dto.trailingStopType() == TrailingStopType.BUY) {
                 long orderAmount = reserveAmountCalculator.calculateReserveAmount(
                         dto.leverageRatio(), (long) dto.triggerPrice() * dto.orderQuantity());
-                accountCommandRecorder.recordRefundCash(requestId, dto.username(), orderAmount);
+                accountCommandRecorder.recordRefundCash(requestId, dto.username(), orderAmount, dto.orderTime());
             } else {
                 accountCommandRecorder.recordRefundStock(requestId, dto.username(), dto.stockCode(),
-                        dto.leverageRatio(), dto.orderQuantity());
+                        dto.leverageRatio(), dto.orderQuantity(), dto.orderTime());
             }
         } catch (Exception e) {
             log.error("CRITICAL: trailing stop trigger refund record failed. requestId={}, trailingStopId={}, username={}",

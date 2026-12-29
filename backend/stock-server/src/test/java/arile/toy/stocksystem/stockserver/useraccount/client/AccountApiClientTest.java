@@ -20,8 +20,11 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -78,7 +81,7 @@ class AccountApiClientTest {
         assertThat(sut.reserveCash("user", 1L, "r-1")).isFalse();
 
         server.verify();
-        verify(accountCommandRecorder).recordVoidCash("r-1", "user", 1L);
+        verify(accountCommandRecorder).recordVoidCash(eq("r-1"), eq("user"), eq(1L), any());
     }
 
     @DisplayName("재시도 중 성공하면 무효화하지 않는다")
@@ -91,7 +94,7 @@ class AccountApiClientTest {
         assertThat(sut.reserveStock("user", "005930", 10, "r-1")).isTrue();
 
         server.verify();
-        verify(accountCommandRecorder, never()).recordVoidStock(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(accountCommandRecorder, never()).recordVoidStock(anyString(), anyString(), anyString(), any(), anyInt(), any());
     }
 
     @DisplayName("4xx 는 요청 자체가 잘못된 것이므로 재시도·무효화 없이 거절로 확정한다")
@@ -103,7 +106,7 @@ class AccountApiClientTest {
         assertThat(sut.reserveCash("user", 1L, "r-1")).isFalse();
 
         server.verify();
-        verify(accountCommandRecorder, never()).recordVoidCash(anyString(), anyString(), anyLong());
+        verify(accountCommandRecorder, never()).recordVoidCash(anyString(), anyString(), anyLong(), any());
     }
 
     @DisplayName("응답 본문이 없으면 false를 돌려준다")
@@ -148,6 +151,20 @@ class AccountApiClientTest {
                 .isEqualTo(CallResult.SUCCESS);
         assertThat(sut.send(command("r-9:void", AccountCommandType.VOID_LEVERAGE_STOCK, "005930", "X2", null, 3)))
                 .isEqualTo(CallResult.SUCCESS);
+        server.verify();
+    }
+
+    @DisplayName("예약 시각이 있으면 epoch ms 로 함께 보낸다")
+    @Test
+    void whenSendingWithReservedAt_thenIncludesEpochMillis() {
+        expectPost("/internal/accounts/user/refund-cash",
+                "{\"amount\":100,\"requestId\":\"order:1:cancel-refund\",\"reservedAt\":1766000000000}", true);
+
+        AccountCommandOutboxEntity command = AccountCommandOutboxEntity.of("order:1:cancel-refund",
+                AccountCommandType.REFUND_CASH, "user", null, null, 100L, null,
+                java.time.Instant.ofEpochMilli(1_766_000_000_000L));
+
+        assertThat(sut.send(command)).isEqualTo(CallResult.SUCCESS);
         server.verify();
     }
 

@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -43,6 +44,7 @@ public class TrailingStopService {
 
         // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
         String reserveRequestId = AccountApiClient.newRequestId("trailing-reserve");
+        Instant reservedAt = Instant.now();   // 무효화 시 정산 전후 판단용
 
         if (request.trailingStopType() == TrailingStopType.BUY) {
 
@@ -99,10 +101,10 @@ public class TrailingStopService {
 
             // 예약 무효화를 outbox 에 기록
             if (request.trailingStopType() == TrailingStopType.BUY) {
-                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
+                accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount, reservedAt);
             } else {
                 accountCommandRecorder.recordVoidStock(reserveRequestId, request.username(), request.stockCode(),
-                        leverageRatio, request.orderQuantity());
+                        leverageRatio, request.orderQuantity(), reservedAt);
             }
             trailingStopResponseEventPublisher.publishError(request, TrailingStopResultCode.INTERNAL_ERROR);
             throw e;
@@ -182,5 +184,17 @@ public class TrailingStopService {
     @Transactional
     public List<TrailingStopEntity> findAllUntriggeredTrailingStops(List<String> stockCodes) {
         return trailingStopRepository.findAllUntriggered(stockCodes);
+    }
+
+    /** warmup 용: 오늘 접수분만 */
+    @Transactional(readOnly = true)
+    public List<TrailingStopEntity> findAllUntriggeredTrailingStopsSince(List<String> stockCodes, java.time.Instant since) {
+        return trailingStopRepository.findAllUntriggeredSince(stockCodes, since);
+    }
+
+    /** 장 전 정리 용: 전날까지 접수돼 남은 것 */
+    @Transactional(readOnly = true)
+    public List<TrailingStopEntity> findAllUntriggeredTrailingStopsBefore(List<String> stockCodes, java.time.Instant before) {
+        return trailingStopRepository.findAllUntriggeredBefore(stockCodes, before);
     }
 }

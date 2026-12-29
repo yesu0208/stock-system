@@ -10,6 +10,7 @@ import arile.toy.stocksystem.bffserver.order.event.publisher.OrderRequestEventPu
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -32,8 +33,13 @@ class OrderIngressServiceTest {
         OrderResponse response = service.receive("user1",
                 new OrderRequest("005930", OrderType.BUY, 70_000, 10, null, null));
 
-        verify(orderRequestEventPublisher).publishOrder(new OrderRequestEvent(
+        // 화면이 요청 ID 를 안 보내면 BFF 가 만들어 붙임 (값은 무작위라 형식만 확인)
+        ArgumentCaptor<OrderRequestEvent> captor = ArgumentCaptor.forClass(OrderRequestEvent.class);
+        verify(orderRequestEventPublisher).publishOrder(captor.capture());
+        OrderRequestEvent event = captor.getValue();
+        assertThat(event).usingRecursiveComparison().ignoringFields("clientOrderId").isEqualTo(new OrderRequestEvent(
                 "user1", "005930", OrderType.BUY, 70_000, 10, LeverageRatio.SPOT, OrderExecutionType.LIMIT));
+        assertThat(event.clientOrderId()).isNotBlank();
         assertThat(response).isEqualTo(
                 new OrderResponse("user1", "005930", OrderType.BUY, 70_000, 10, LeverageRatio.SPOT));
     }
@@ -44,8 +50,20 @@ class OrderIngressServiceTest {
         OrderResponse response = service.receive("user1",
                 new OrderRequest("005930", OrderType.SELL, 71_000, 3, LeverageRatio.X2, OrderExecutionType.MARKET));
 
-        verify(orderRequestEventPublisher).publishOrder(new OrderRequestEvent(
+        ArgumentCaptor<OrderRequestEvent> captor = ArgumentCaptor.forClass(OrderRequestEvent.class);
+        verify(orderRequestEventPublisher).publishOrder(captor.capture());
+        assertThat(captor.getValue()).usingRecursiveComparison().ignoringFields("clientOrderId").isEqualTo(new OrderRequestEvent(
                 "user1", "005930", OrderType.SELL, 71_000, 3, LeverageRatio.X2, OrderExecutionType.MARKET));
         assertThat(response.leverageRatio()).isEqualTo(LeverageRatio.X2);
+    }
+
+    @Test
+    @DisplayName("화면이 보낸 요청 ID 는 그대로 이벤트에 담는다 (재전송돼도 주문은 하나)")
+    void receive_withClientOrderId() {
+        service.receive("user1",
+                new OrderRequest("005930", OrderType.BUY, 70_000, 10, null, null, "c-123"));
+
+        verify(orderRequestEventPublisher).publishOrder(new OrderRequestEvent(
+                "user1", "005930", OrderType.BUY, 70_000, 10, LeverageRatio.SPOT, OrderExecutionType.LIMIT, "c-123"));
     }
 }

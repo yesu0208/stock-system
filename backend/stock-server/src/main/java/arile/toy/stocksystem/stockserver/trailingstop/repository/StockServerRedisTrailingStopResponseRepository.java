@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.trailingstop.repository;
 
+import arile.toy.stocksystem.stockserver.common.cache.ResponseCacheSupport;
 import arile.toy.stocksystem.stockserver.trailingstop.dto.StockServerTrailingStopResponseMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -13,12 +14,15 @@ public class StockServerRedisTrailingStopResponseRepository implements StockServ
 
     private final RedisTemplate<String, StockServerTrailingStopResponseMessage> redisTemplate;
 
+    // 키 TTL(하루)
     public void save(StockServerTrailingStopResponseMessage message) {
-        redisTemplate.opsForHash().put(key(message.username()), message.trailingStopId().toString(), message);
+        ResponseCacheSupport.put(redisTemplate, key(message.username()), message.trailingStopId().toString(), message,
+                ResponseCacheSupport.DAY_ITEM_TTL);
     }
 
     public void update(String username, Long trailingStopId, StockServerTrailingStopResponseMessage newValue) {
-        redisTemplate.opsForHash().put(key(username), trailingStopId.toString(), newValue);
+        ResponseCacheSupport.put(redisTemplate, key(username), trailingStopId.toString(), newValue,
+                ResponseCacheSupport.DAY_ITEM_TTL);
     }
 
     public void delete(String username, Long trailingStopId) {
@@ -27,5 +31,12 @@ public class StockServerRedisTrailingStopResponseRepository implements StockServ
 
     private String key(String username) {
         return KEY_PREFIX + username;
+    }
+
+    @Override
+    public int rebuild(java.util.Collection<String> myStockCodes, java.util.List<StockServerTrailingStopResponseMessage> open) {
+        return ResponseCacheSupport.rebuild(redisTemplate, KEY_PREFIX, myStockCodes, open,
+                StockServerTrailingStopResponseMessage::username, m -> m.trailingStopId().toString(),
+                StockServerTrailingStopResponseMessage::stockCode, ResponseCacheSupport.DAY_ITEM_TTL);
     }
 }
