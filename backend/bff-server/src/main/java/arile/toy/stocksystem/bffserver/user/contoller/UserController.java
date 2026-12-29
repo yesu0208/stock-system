@@ -3,11 +3,11 @@ package arile.toy.stocksystem.bffserver.user.contoller;
 import arile.toy.stocksystem.bffserver.admin.service.AdminAccessService;
 import arile.toy.stocksystem.bffserver.rank.client.RankApiClient;
 import arile.toy.stocksystem.bffserver.rank.dto.RankHistoryResponse;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +31,7 @@ public class UserController {
     private final AdminAccessService adminAccessService;
     private final RefreshTokenRepository refreshTokenRepository;
     private final RankApiClient rankApiClient;
+    private final RefreshTokenCookieWriter refreshTokenCookieWriter;
 
     @PostMapping
     public ResponseEntity<UserDto> signUp(
@@ -61,12 +62,8 @@ public class UserController {
             }
         }
 
-        Cookie deleteCookie = new Cookie("refreshToken", null);
-        deleteCookie.setHttpOnly(true);
-        deleteCookie.setSecure(false);
-        deleteCookie.setPath("/");
-        deleteCookie.setMaxAge(0);
-        response.addCookie(deleteCookie);
+        // 같은 속성(Path=/api/v1·Secure·SameSite)으로 지워야 브라우저가 삭제함 + 이전 Path=/ 쿠키도 삭제
+        refreshTokenCookieWriter.clear(response);
 
         return ResponseEntity.ok().build();
     }

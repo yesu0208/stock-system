@@ -7,6 +7,7 @@ import arile.toy.stocksystem.bffserver.rank.dto.RankHistoryResponse;
 import arile.toy.stocksystem.bffserver.rank.dto.RankResponse;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
@@ -55,7 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(UserController.class)
-@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class})
+@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class, RefreshTokenCookieWriter.class})   // 실제 쿠키 생성기
 @ActiveProfiles("test")
 class UserControllerTest {
 
@@ -146,7 +147,7 @@ class UserControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(cookie().maxAge("refreshToken", 0))
                     .andExpect(cookie().httpOnly("refreshToken", true))
-                    .andExpect(cookie().path("refreshToken", "/"));
+                    .andExpect(cookie().path("refreshToken", "/api/v1"));   // 발급 때와 같은 Path 로 지움
 
             verify(refreshTokenRepository).delete("jti-1");
         }
@@ -326,7 +327,8 @@ class UserControllerTest {
     class NullPrincipal {
 
         private UserController controller() {
-            return new UserController(userService, jwtService, adminAccessService, refreshTokenRepository, rankApiClient);
+            return new UserController(userService, jwtService, adminAccessService, refreshTokenRepository, rankApiClient,
+                    new RefreshTokenCookieWriter(false, "Strict"));
         }
 
         @Test
