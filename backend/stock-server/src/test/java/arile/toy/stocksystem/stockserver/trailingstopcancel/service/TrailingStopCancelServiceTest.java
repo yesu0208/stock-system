@@ -103,7 +103,7 @@ class TrailingStopCancelServiceTest {
             InOrder inOrder = inOrder(trailingStopCancelRepository, accountCommandRecorder, trailingStopBookRegistry,
                     stockServerTrailingStopResponseRepository, trailingStopCancelResponseEventPublisher);
             inOrder.verify(trailingStopCancelRepository).saveAndFlush(argThat(c -> c.getTrailingStopId().equals(1L)));
-            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 721_108L);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(721_108L), any());
             inOrder.verify(trailingStopBookRegistry).remove(STOCK_CODE, 1L);
             inOrder.verify(stockServerTrailingStopResponseRepository).delete(USERNAME, 1L);
             inOrder.verify(trailingStopCancelResponseEventPublisher).publish(argThat(e ->
@@ -117,7 +117,7 @@ class TrailingStopCancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 360_608L);
+            then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(360_608L), any());
         }
 
         @DisplayName("매도 취소: 현물은 주식을, 레버리지는 포지션을 환불한다")
@@ -132,8 +132,8 @@ class TrailingStopCancelServiceTest {
             sut.registerCancel(request());
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), any());
         }
 
         @DisplayName("이력 저장이 실패하면 환불하지 않고 에러 발행 후 예외를 다시 던진다 (롤백 후 재시도)")
@@ -156,7 +156,7 @@ class TrailingStopCancelServiceTest {
         @Test
         void givenRefundFails_whenCanceling_thenRethrows() {
             givenActive(entity(TrailingStopType.SELL, LeverageRatio.SPOT));
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
@@ -172,7 +172,7 @@ class TrailingStopCancelServiceTest {
         @Test
         void givenCashRefundFails_whenCanceling_thenRethrows() {
             givenActive(entity(TrailingStopType.BUY, LeverageRatio.SPOT));
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, 721_108L);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(721_108L), any());
 
             assertThatThrownBy(() -> sut.registerCancel(request()))
                     .hasMessage("outbox insert failed");
@@ -188,7 +188,7 @@ class TrailingStopCancelServiceTest {
 
             sut.registerCancel(request());
 
-            then(accountCommandRecorder).should(times(1)).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            then(accountCommandRecorder).should(times(1)).recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
             then(trailingStopCancelResponseEventPublisher).should().publish(argThat(TrailingStopCancelResponseEvent::success));
         }
     }
@@ -228,7 +228,7 @@ class TrailingStopCancelServiceTest {
         void givenRefundFails_whenForceCanceling_thenRethrows() {
             given(trailingStopService.updateTrailingStopStatusByCancel(1L)).willReturn(
                     UpdateTrailingStopStatusResult.of(entity(TrailingStopType.SELL, LeverageRatio.SPOT), TrailingStopStatus.ACTIVE));
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
 
             assertThatThrownBy(() -> sut.forceCancelTrailingStop(1L)).isInstanceOf(IllegalStateException.class);
 

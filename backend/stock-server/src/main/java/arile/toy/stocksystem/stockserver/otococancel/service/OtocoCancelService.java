@@ -136,7 +136,7 @@ public class OtocoCancelService {
         long refundAmount = reserveAmountCalculator.calculateReserveAmount(leverageRatio, orderAmount);
 
         accountCommandRecorder.recordRefundCash("otoco:" + entity.getOtocoId() + ":cancel-refund",
-                entity.getUsername(), refundAmount);
+                entity.getUsername(), refundAmount, entity.getOrderTime());
     }
 
     private void publishSuccess(OtocoEntity entity) {

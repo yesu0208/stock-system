@@ -120,9 +120,9 @@ class AutoCancelServiceTest {
             givenUserCancel(entity(AutoOrderType.SELL, LeverageRatio.X2), AutoOrderStatus.ACTIVE);
             sut.registerAutoCancel(request());
 
-            then(accountCommandRecorder).should().recordRefundCash(REFUND_ID, USERNAME, 350_105L);
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
-            then(accountCommandRecorder).should().recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.X2, 10);
+            then(accountCommandRecorder).should().recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(350_105L), any());
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
+            then(accountCommandRecorder).should().recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), any());
         }
 
         @DisplayName("취소 이력 저장(DB) 후 환불 명령을 기록하고, 그다음(커밋 뒤) 대기열에서 제거한다")
@@ -134,7 +134,7 @@ class AutoCancelServiceTest {
 
             InOrder inOrder = inOrder(autoCancelRepository, accountCommandRecorder, autoOrderQueueRegistry);
             inOrder.verify(autoCancelRepository).save(any(AutoCancelEntity.class));
-            inOrder.verify(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, SPOT_RESERVE);
+            inOrder.verify(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(SPOT_RESERVE), any());
             inOrder.verify(autoOrderQueueRegistry).autoOrderCancel(AUTO_ORDER_ID, STOCK_CODE);
         }
 
@@ -142,7 +142,7 @@ class AutoCancelServiceTest {
         @Test
         void givenRefundFails_whenCancelling_thenPublishesErrorAndRethrows() {
             givenUserCancel(entity(AutoOrderType.BUY, LeverageRatio.SPOT), AutoOrderStatus.ACTIVE);
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, SPOT_RESERVE);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(SPOT_RESERVE), any());
 
             assertThatThrownBy(() -> sut.registerAutoCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
@@ -158,7 +158,7 @@ class AutoCancelServiceTest {
         @Test
         void givenStockRefundFails_whenCancelling_thenRethrows() {
             givenUserCancel(entity(AutoOrderType.SELL, LeverageRatio.SPOT), AutoOrderStatus.ACTIVE);
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(REFUND_ID, USERNAME, STOCK_CODE, LeverageRatio.SPOT, 10);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundStock(eq(REFUND_ID), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
 
             assertThatThrownBy(() -> sut.registerAutoCancel(request()))
                     .isInstanceOf(IllegalStateException.class)
@@ -226,7 +226,7 @@ class AutoCancelServiceTest {
             given(autoOrderService.updateAutoOrderStatusByCancel(AUTO_ORDER_ID))
                     .willReturn(UpdateAutoOrderStatusResult.of(entity(AutoOrderType.BUY, LeverageRatio.SPOT),
                             AutoOrderStatus.ACTIVE));
-            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(REFUND_ID, USERNAME, SPOT_RESERVE);
+            willThrow(new IllegalStateException("outbox insert failed")).given(accountCommandRecorder).recordRefundCash(eq(REFUND_ID), eq(USERNAME), eq(SPOT_RESERVE), any());
 
             assertThatThrownBy(() -> sut.forceAutoCancel(AUTO_ORDER_ID)).isInstanceOf(IllegalStateException.class);
 
