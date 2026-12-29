@@ -1,24 +1,20 @@
 package arile.toy.stocksystem.bffserver.external.stock.event.listener;
 
-import arile.toy.stocksystem.bffserver.account.service.AccountPushService;
+import arile.toy.stocksystem.bffserver.account.service.ValuationPushScheduler;
 import arile.toy.stocksystem.bffserver.external.stock.event.StockSummaryTickEvent;
-import arile.toy.stocksystem.bffserver.portfolio.service.PortfolioPushService;
 import arile.toy.stocksystem.bffserver.session.UserRedisSubscriptionRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
@@ -26,36 +22,22 @@ class StockSummaryTickEventListenerTest {
 
     private static final StockSummaryTickEvent EVENT = new StockSummaryTickEvent("005930");
 
-    @Mock private AccountPushService accountPushService;
-    @Mock private PortfolioPushService portfolioPushService;
+    @Mock private ValuationPushScheduler valuationPushScheduler;
     @Mock private UserRedisSubscriptionRegistry subscriptionManager;
 
     @InjectMocks
     private StockSummaryTickEventListener listener;
 
+    // 틱마다 바로 계산해 보내지 않고, 그 종목 보유 접속자를 표시만 함 (주기마다 묶어 보냄)
     @Test
-    @DisplayName("접속자마다 계좌를 먼저, 이어서 포트폴리오를 푸시한다")
-    void pushesToAllConnectedUsers() {
-        Set<String> users = new LinkedHashSet<>(List.of("user1", "user2"));
+    @DisplayName("틱이 오면 종목코드와 접속자 목록을 넘겨 다시 보낼 대상을 표시한다")
+    void marksHoldersOnTick() {
+        Set<String> users = Set.of("user1", "user2");
         given(subscriptionManager.getAllConnectedUsernames()).willReturn(users);
 
         listener.handleAccountUpdate(EVENT);
 
-        InOrder inOrder = inOrder(accountPushService, portfolioPushService);
-        inOrder.verify(accountPushService).push("user1");
-        inOrder.verify(portfolioPushService).push("user1");
-        inOrder.verify(accountPushService).push("user2");
-        inOrder.verify(portfolioPushService).push("user2");
-    }
-
-    @Test
-    @DisplayName("접속자가 없으면 아무것도 푸시하지 않는다")
-    void noConnectedUsers() {
-        given(subscriptionManager.getAllConnectedUsernames()).willReturn(Set.of());
-
-        listener.handleAccountUpdate(EVENT);
-
-        verifyNoInteractions(accountPushService, portfolioPushService);
+        verify(valuationPushScheduler).onTick("005930", users);
     }
 
     @Test
@@ -65,6 +47,6 @@ class StockSummaryTickEventListenerTest {
 
         assertThatCode(() -> listener.handleAccountUpdate(EVENT)).doesNotThrowAnyException();
 
-        verifyNoInteractions(accountPushService, portfolioPushService);
+        verifyNoInteractions(valuationPushScheduler);
     }
 }

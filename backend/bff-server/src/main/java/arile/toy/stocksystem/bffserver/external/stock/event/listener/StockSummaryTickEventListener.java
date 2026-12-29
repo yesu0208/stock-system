@@ -1,8 +1,7 @@
 package arile.toy.stocksystem.bffserver.external.stock.event.listener;
 
-import arile.toy.stocksystem.bffserver.account.service.AccountPushService;
+import arile.toy.stocksystem.bffserver.account.service.ValuationPushScheduler;
 import arile.toy.stocksystem.bffserver.external.stock.event.StockSummaryTickEvent;
-import arile.toy.stocksystem.bffserver.portfolio.service.PortfolioPushService;
 import arile.toy.stocksystem.bffserver.session.UserRedisSubscriptionRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,20 +13,16 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class StockSummaryTickEventListener {
 
-    private final AccountPushService accountPushService;
-    private final PortfolioPushService portfolioPushService;
+    // 틱마다 접속자 전원을 다시 계산하지 않고, 그 종목 보유자만 표시해 주기(기본 300ms)마다 묶어 보냄
+    private final ValuationPushScheduler valuationPushScheduler;
     private final UserRedisSubscriptionRegistry subscriptionManager;
 
     @EventListener
     public void handleAccountUpdate(StockSummaryTickEvent event) {
         try {
-            for (String username : subscriptionManager.getAllConnectedUsernames()) {
-                accountPushService.push(username);
-                portfolioPushService.push(username);
-            }
-
+            valuationPushScheduler.onTick(event.stockCode(), subscriptionManager.getAllConnectedUsernames());
         } catch (Exception e) {
-            log.error("Failed to push account/portfolio updates", e);
+            log.error("Failed to mark account/portfolio updates", e);
         }
     }
 }
