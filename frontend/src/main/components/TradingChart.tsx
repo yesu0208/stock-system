@@ -102,6 +102,30 @@ export default function TradingChart() {
             ? minuteCandlesRef.current
             : dailyCandlesRef.current;
 
+    // 마지막 캔들의 이동평균 한 점 (기간보다 캔들이 적으면 없음)
+    const calculateLastMA = (data: CandleWithVolume[], period: number) => {
+        if (data.length < period) return null;
+
+        let sum = 0;
+        for (let i = data.length - period; i < data.length; i++) {
+            sum += data[i].close;
+        }
+        return { time: data[data.length - 1].time, value: sum / period };
+    };
+
+    // 실시간 갱신용: 이동평균 선마다 마지막 점만 update (새 분봉이면 점이 추가되고, 같은 분봉이면 바뀜)
+    const updateLastMovingAverages = () => {
+        const candles = getCurrentData();
+        const lines: [typeof ma5Ref, number][] = [
+            [ma5Ref, 5], [ma10Ref, 10], [ma20Ref, 20], [ma60Ref, 60], [ma120Ref, 120],
+        ];
+
+        for (const [ref, period] of lines) {
+            const point = calculateLastMA(candles, period);
+            if (point) ref.current?.update(point);
+        }
+    };
+
     const minuteCandlesRef = useRef<CandleWithVolume[]>([]);
     const dailyCandlesRef = useRef<CandleWithVolume[]>([]);
 
@@ -634,6 +658,7 @@ export default function TradingChart() {
             if (isTimeRegressed) {
                 seriesRef.current.setData(converted);
                 volumeSeriesRef.current?.setData(buildVolumeSeries(converted));
+                updateMovingAverages();
 
                 setTimeout(() => {
                     chartRef.current?.timeScale().fitContent();
@@ -642,9 +667,9 @@ export default function TradingChart() {
             } else {
                 seriesRef.current.update(last);
                 volumeSeriesRef.current?.update(buildVolumeBar(last, converted));
+                // 이동평균은 마지막 점만 계산해 update (틱마다 5개 선 전체를 다시 계산하지 않음)
+                updateLastMovingAverages();
             }
-
-            updateMovingAverages();
 
             if (chartRef.current) updateVisibleHighLow(chartRef.current);
         }
@@ -697,6 +722,7 @@ export default function TradingChart() {
             if (isTimeRegressed) {
                 seriesRef.current.setData(converted);
                 volumeSeriesRef.current?.setData(buildVolumeSeries(converted));
+                updateMovingAverages();
 
                 setTimeout(() => {
                     chartRef.current?.timeScale().fitContent();
@@ -705,9 +731,9 @@ export default function TradingChart() {
             } else {
                 seriesRef.current.update(last);
                 volumeSeriesRef.current?.update(buildVolumeBar(last, converted));
+                // 이동평균은 마지막 점만 계산해 update (틱마다 5개 선 전체를 다시 계산하지 않음)
+                updateLastMovingAverages();
             }
-
-            updateMovingAverages();
 
             if (chartRef.current) updateVisibleHighLow(chartRef.current);
         }
