@@ -85,13 +85,19 @@ export async function reconnectStomp() {
 
 // 로그아웃 시 완전 종료
 export async function disconnectStomp() {
-    if (stockClient) {
-        await stockClient.deactivate()
-        stockClient = null
+    // 참조를 먼저 비운 뒤 종료를 기다림
+    // (종료가 끝난 뒤에 비우면 그 사이 getStockClient() 가 종료 중인 클라이언트를 돌려줘,
+    //  로그아웃 뒤 익명 재연결이 그 클라이언트를 다시 켜고 새 클라이언트도 생겨 이중 연결이 됨)
+    const stock = stockClient
+    const order = orderClient
+    stockClient = null
+    orderClient = null
+
+    if (stock) {
+        await stock.deactivate()
     }
 
-    if (orderClient) {
-        await orderClient.deactivate()
-        orderClient = null
+    if (order) {
+        await order.deactivate()
     }
 }
