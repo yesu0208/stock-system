@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.otoco.repository;
 
+import arile.toy.stocksystem.stockserver.common.cache.ResponseCacheSupport;
 import arile.toy.stocksystem.stockserver.otoco.dto.StockServerOtocoResponseMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -13,12 +14,14 @@ public class StockServerRedisOtocoResponseRepository implements StockServerOtoco
 
     private final RedisTemplate<String, StockServerOtocoResponseMessage> redisTemplate;
 
+    // 키 TTL(하루)
     public void save(StockServerOtocoResponseMessage message) {
-        redisTemplate.opsForHash().put(key(message.username()), message.otocoId().toString(), message);
+        ResponseCacheSupport.put(redisTemplate, key(message.username()), message.otocoId().toString(), message,
+                ResponseCacheSupport.DAY_ITEM_TTL);
     }
 
     public void update(String username, Long otocoId, StockServerOtocoResponseMessage newValue) {
-        redisTemplate.opsForHash().put(key(username), otocoId.toString(), newValue);
+        ResponseCacheSupport.put(redisTemplate, key(username), otocoId.toString(), newValue, ResponseCacheSupport.DAY_ITEM_TTL);
     }
 
     public void delete(String username, Long otocoId) {
@@ -27,5 +30,12 @@ public class StockServerRedisOtocoResponseRepository implements StockServerOtoco
 
     private String key(String username) {
         return KEY_PREFIX + username;
+    }
+
+    @Override
+    public int rebuild(java.util.Collection<String> myStockCodes, java.util.List<StockServerOtocoResponseMessage> open) {
+        return ResponseCacheSupport.rebuild(redisTemplate, KEY_PREFIX, myStockCodes, open,
+                StockServerOtocoResponseMessage::username, m -> m.otocoId().toString(),
+                StockServerOtocoResponseMessage::stockCode, ResponseCacheSupport.DAY_ITEM_TTL);
     }
 }
