@@ -19,6 +19,8 @@ public class ChartSnapshotRepository {
     private static final String DAILY_PREFIX = "chart:daily:";
     private static final String MINUTE_PREFIX = "chart:minute:";
     private static final Duration TTL = Duration.ofHours(12);
+    // 일봉은 장 마감 뒤에만 갱신, 실패하면 예전 값을 그대로 둠 → 외부 API 가 며칠 연속 실패해도 비지 않게 7일
+    static final Duration DAILY_TTL = Duration.ofDays(7);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -26,7 +28,7 @@ public class ChartSnapshotRepository {
     public void saveDaily(String stockCode, List<CandleData> candles) {
         try {
             redisTemplate.opsForValue().set(
-                    DAILY_PREFIX + stockCode, objectMapper.writeValueAsString(candles), TTL);
+                    DAILY_PREFIX + stockCode, objectMapper.writeValueAsString(candles), DAILY_TTL);
         } catch (Exception e) {
             log.warn("일봉 캐시 저장 실패. stockCode={}", stockCode, e);
         }

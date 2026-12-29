@@ -31,13 +31,14 @@ class ChartSnapshotRepositoryTest {
         sut = new ChartSnapshotRepository(redisTemplate, new ObjectMapper());
     }
 
-    @DisplayName("일봉·분봉을 JSON으로 12시간 TTL과 함께 저장한다")
+    @DisplayName("일봉은 7일, 분봉은 12시간 TTL과 함께 JSON으로 저장한다")
     @Test
     void whenSaving_thenStoresJsonWithTtl() {
         sut.saveDaily("005930", List.of(new CandleData("20260925", 1, 2, 3, 4, 5)));
         sut.saveMinute("005930", List.of(new MinuteCandle("20260925", "093000", 1, 2, 3, 4, 5)));
 
-        then(valueOps).should().set(eq("chart:daily:005930"), contains("20260925"), eq(Duration.ofHours(12)));
+        // 일봉은 장 마감 뒤에만 갱신 → TTL 7일
+        then(valueOps).should().set(eq("chart:daily:005930"), contains("20260925"), eq(Duration.ofDays(7)));
         then(valueOps).should().set(eq("chart:minute:005930"), contains("093000"), eq(Duration.ofHours(12)));
     }
 

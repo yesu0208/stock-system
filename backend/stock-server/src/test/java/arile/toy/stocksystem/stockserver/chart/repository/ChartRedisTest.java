@@ -41,7 +41,8 @@ class ChartRedisTest {
         sut.saveDaily("005930", List.of(new CandleData("20260925", 1, 2, 3, 4, 5)));
         sut.saveMinute("005930", List.of(new MinuteCandle("20260925", "093000", 1, 2, 3, 4, 5)));
 
-        then(valueOperations).should().set(eq("chart:daily:005930"), contains("\"date\":\"20260925\""), eq(Duration.ofHours(12)));
+        // 일봉 TTL 7일
+        then(valueOperations).should().set(eq("chart:daily:005930"), contains("\"date\":\"20260925\""), eq(Duration.ofDays(7)));
         then(valueOperations).should().set(eq("chart:minute:005930"), contains("\"time\":\"093000\""), eq(Duration.ofHours(12)));
 
         willThrow(new IllegalStateException("redis down")).given(valueOperations).set(anyString(), anyString(), any(Duration.class));
