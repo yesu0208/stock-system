@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.bffserver.security.config;
 
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import io.jsonwebtoken.JwtException;
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import java.time.Instant;
 
 import static org.mockito.BDDMockito.given;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -56,6 +58,7 @@ class SecurityConfigTest {
     private MockMvc mockMvc;
 
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
 
@@ -112,9 +115,9 @@ class SecurityConfigTest {
         @Test
         @DisplayName("유효한 토큰이면 접근할 수 있다")
         void withValidToken_200() throws Exception {
-            given(jwtService.getUsernameFromAccessToken("valid-token")).willReturn("user1");
-            given(userService.loadUserByUsername("user1"))
-                    .willReturn(User.withUsername("user1").password("pw").roles("USER").build());
+            // 토큰의 role 클레임으로 인증 (DB 조회 없음)
+            given(jwtService.parseAccessToken("valid-token"))
+                    .willReturn(new JwtService.AccessTokenClaims("user1", "ROLE_USER", Instant.now()));
 
             mockMvc.perform(get("/api/v1/orders").header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
                     .andExpect(status().isOk());
@@ -123,7 +126,7 @@ class SecurityConfigTest {
         @Test
         @DisplayName("만료된 토큰이면 401을 반환한다 (프론트 재발급 트리거)")
         void withExpiredToken_401() throws Exception {
-            given(jwtService.getUsernameFromAccessToken("expired-token")).willReturn(null);
+            given(jwtService.parseAccessToken("expired-token")).willReturn(null);
 
             mockMvc.perform(get("/api/v1/orders").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
                     .andExpect(status().isUnauthorized());
@@ -132,7 +135,7 @@ class SecurityConfigTest {
         @Test
         @DisplayName("위조·손상된 토큰이면 500이 아니라 401을 반환한다")
         void withForgedToken_401() throws Exception {
-            given(jwtService.getUsernameFromAccessToken("forged-token")).willThrow(new JwtException("invalid"));
+            given(jwtService.parseAccessToken("forged-token")).willThrow(new JwtException("invalid"));
 
             mockMvc.perform(get("/api/v1/orders").header(HttpHeaders.AUTHORIZATION, "Bearer forged-token"))
                     .andExpect(status().isUnauthorized());
@@ -141,7 +144,7 @@ class SecurityConfigTest {
         @Test
         @DisplayName("공개 경로에 위조 토큰이 붙어 있어도 익명으로 정상 처리한다")
         void publicPathWithForgedToken_200() throws Exception {
-            given(jwtService.getUsernameFromAccessToken("forged-token")).willThrow(new JwtException("invalid"));
+            given(jwtService.parseAccessToken("forged-token")).willThrow(new JwtException("invalid"));
 
             mockMvc.perform(get("/api/v1/market/phase").header(HttpHeaders.AUTHORIZATION, "Bearer forged-token"))
                     .andExpect(status().isOk());
