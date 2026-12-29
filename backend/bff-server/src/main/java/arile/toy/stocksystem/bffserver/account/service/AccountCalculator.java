@@ -33,7 +33,11 @@ public class AccountCalculator {
     private long initialBalance;
 
     public AccountResponse calculate(String username) {
-        AccountSnapshot snapshot = accountPullService.getAccountMessage(username);
+        return calculate(username, accountPullService.getAccountMessage(username));
+    }
+
+    /** 이미 읽은 계좌 스냅샷으로 계산 (포트폴리오 계산과 Redis 읽기를 한 번으로 공유) */
+    public AccountResponse calculate(String username, AccountSnapshot snapshot) {
 
         long totalCash = snapshot.availableCash() + snapshot.reservedCash();
         long stockValue = 0L;
@@ -94,7 +98,7 @@ public class AccountCalculator {
         return AccountResponse.of(username, totalValue, totalCash, snapshot.availableCash(),
                 snapshot.reservedCash(), stockValue, buyValue, totalProfit, totalProfitRate, accumulatedProfit,
                 accumulatedProfitRate, snapshot.stocks(), profitRates, profitAmounts, currentPrices,
-                leverageResult.netValue(), leverageResult.loanTotal(), leverageResult.purchaseTotal(), // [수정]
+                leverageResult.netValue(), leverageResult.loanTotal(), leverageResult.purchaseTotal(),
                 leverageResult.views(), snapshot.marginStatus(), snapshot.accountStatus());
     }
 

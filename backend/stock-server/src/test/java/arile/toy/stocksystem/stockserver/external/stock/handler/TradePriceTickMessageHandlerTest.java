@@ -9,6 +9,7 @@ import arile.toy.stocksystem.stockserver.external.stock.event.TradePriceTickEven
 import arile.toy.stocksystem.stockserver.external.stock.event.publisher.RedisTradePriceEventPublisher;
 import arile.toy.stocksystem.stockserver.external.stock.message.TickMessageType;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisTradePriceRepository;
 import arile.toy.stocksystem.stockserver.market.phase.MarketPhaseService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoEntryTriggerService;
@@ -50,7 +51,7 @@ class TradePriceTickMessageHandlerTest {
     @DisplayName("필드를 파싱해 전일 대비 값을 계산하고 저장·발행 후 발동·체결·장 마감·캔들 순으로 처리한다")
     @Test
     void givenTick_whenHandling_thenParsesAndRunsAllSteps() {
-        sut.handle(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+        sut.process(parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000))));
 
         ArgumentCaptor<TradePriceTickMessage> captor = ArgumentCaptor.forClass(TradePriceTickMessage.class);
         then(stockServerTradePriceRepository).should().save(captor.capture());
@@ -84,7 +85,7 @@ class TradePriceTickMessageHandlerTest {
     @DisplayName("전일 종가가 0이면 등락률은 0.00이다")
     @Test
     void givenZeroPrevClose_whenHandling_thenZeroRate() {
-        sut.handle(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "1000", 1000)));
+        sut.process(parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "1000", 1000))));
 
         then(stockServerTradePriceRepository).should().save(argThat(t -> t.prevCloseRate().equals("0.00")));
     }
@@ -96,21 +97,15 @@ class TradePriceTickMessageHandlerTest {
         willThrow(new IllegalStateException("auto order error"))
                 .given(autoOrderTriggerService).getExternalTickMessageAndTrigger(any());
 
-        sut.handle(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+        sut.process(parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000))));
 
         then(tradeMatchingService).should().getExternalTickMessageAndTrade(any());
         then(marketPhaseService).should().closeMarketAfterClosingCall(eq("005930"), any());
         then(liveMinuteCandleService).should().updateAndPublish(eq("005930"), any());
     }
 
-    @DisplayName("여러 건 중 파싱할 수 없는 레코드는 건너뛰고 나머지를 처리한다")
-    @Test
-    void givenMultipleRecords_whenOneInvalid_thenSkipsIt() {
-        sut.handle(TickMessages.message("H0STCNT0",
-                TickMessages.tradeRecord("005930", "70000.5", 1000),
-                TickMessages.tradeRecord("000660", "120000", -500)));
-
-        then(stockServerTradePriceRepository).should().save(argThat(t -> t.stockCode().equals("000660")));
-        then(tradeMatchingService).should(times(1)).getExternalTickMessageAndTrade(any());
+    // 파싱은 TradePriceTickParser 가 맡음 (여러 건·파싱 실패 레코드는 TradePriceTickParserTest 에서 확인)
+    private static TradePriceTickMessage parse(String message) {
+        return TradePriceTickParser.parse(message).get(0).trade();
     }
 }

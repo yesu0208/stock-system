@@ -14,18 +14,20 @@ import java.time.format.DateTimeFormatter;
 @Slf4j
 public class MarketPhaseService {
 
+    // 틱마다 쓰는 포맷터·시각은 상수로 (매번 새로 만들지 않음)
+    private static final DateTimeFormatter TRADE_TIME_FORMAT = DateTimeFormatter.ofPattern("HHmmss");
+    private static final LocalTime CLOSING_CALL_WINDOW_START = LocalTime.of(15, 29, 50);
+    private static final LocalTime CLOSING_CALL_WINDOW_END = LocalTime.of(15, 37, 50);
+
     private final StockServerMarketPhaseRegistry registry;
     private final ExternalStockProperties stockProperties;
     private final MarketPhasePublisher marketPhasePublisher;
     private final MarketTimeChecker marketTimeChecker;
 
     public void closeMarketAfterClosingCall(String stockCode, String tradeTime) {
-        LocalTime time = LocalTime.parse(tradeTime, DateTimeFormatter.ofPattern("HHmmss"));
+        LocalTime time = LocalTime.parse(tradeTime, TRADE_TIME_FORMAT);
 
-        LocalTime windowStart = LocalTime.of(15, 29, 50);
-        LocalTime windowEnd = LocalTime.of(15, 37, 50);
-
-        if (!time.isBefore(windowStart) && time.isBefore(windowEnd)) {
+        if (!time.isBefore(CLOSING_CALL_WINDOW_START) && time.isBefore(CLOSING_CALL_WINDOW_END)) {
             updateMarketPhase(stockCode, StockServerMarketPhase.CLOSED);
         }
     }

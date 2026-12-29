@@ -8,6 +8,7 @@ import arile.toy.stocksystem.stockserver.external.stock.dispatcher.ExternalStock
 import arile.toy.stocksystem.stockserver.external.stock.event.publisher.RedisTradePriceEventPublisher;
 import arile.toy.stocksystem.stockserver.external.stock.handler.TradePriceTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisTradePriceRepository;
 import arile.toy.stocksystem.stockserver.market.phase.MarketPhaseService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoEntryTriggerService;
@@ -57,8 +58,9 @@ class FakeTickGeneratorTest {
     void givenBuiltMessage_whenParsedByRealHandler_thenSellExecutedTick() {
         var sut = generator(List.of("005930"), "2026-09-30T01:00:00Z");
 
-        handler.handle(sut.buildMessage("005930", 995, "100000"));
-        handler.handle(sut.buildMessage("005930", 1000, "100001"));
+        // 파싱은 TradePriceTickParser 가 한 번만, 핸들러는 파싱된 틱을 처리
+        handler.process(TradePriceTickParser.parse(sut.buildMessage("005930", 995, "100000")).get(0).trade());
+        handler.process(TradePriceTickParser.parse(sut.buildMessage("005930", 1000, "100001")).get(0).trade());
 
         ArgumentCaptor<TradePriceTickMessage> captor = ArgumentCaptor.forClass(TradePriceTickMessage.class);
         then(tradeMatchingService).should(times(2)).getExternalTickMessageAndTrade(captor.capture());

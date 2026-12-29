@@ -69,20 +69,18 @@ public class TradeMatchingService {
         }
     }
 
+    // 매칭은 최우선 주문을 '보기(peek)'만 하고, 체결 결과에 따라 주문장에서 빼거나 잔량만 고침
+    // (꺼냈다 다시 넣지 않으므로 넣었다 빼기 반복이 없고, 그 사이 취소된 주문이 되살아나지 않음)
     private boolean matchAndExecuteSellSide(String stockCode, int tradePrice, int leftQuantity) {
 
         boolean executed = false;
 
         while (leftQuantity > 0) {
 
-            var sell = orderQueueRegistry.pollSell(stockCode);
+            OrderDto sell = orderQueueRegistry.peekSell(stockCode).orElse(null);
 
-            if (sell == null) return executed;
-
-            if (sell.orderPrice() > tradePrice) {
-                orderQueueRegistry.orderEnqueue(sell);
-                return executed;
-            }
+            // 대기 주문이 없거나 가장 싼 매도도 체결가보다 비싸면 종료 (주문장은 그대로)
+            if (sell == null || sell.orderPrice() > tradePrice) return executed;
 
             int executable = Math.min(leftQuantity, sell.remainingQuantity());
 
@@ -90,18 +88,20 @@ public class TradeMatchingService {
             try {
                 tradeResult = tradeExecutionService.executeSellTrade(sell, tradePrice, executable);
             } catch (OrderNotFoundException e) {
-                // DB 에 없는 유령 주문: 큐에 되돌리지 않고 버림 (되돌리면 매 틱 같은 실패로 이 쪽 매칭이 막힘)
+                // DB 에 없는 유령 주문: 주문장에서 버림 (남겨 두면 매 틱 같은 실패로 이 쪽 매칭이 막힘)
                 log.error("Dropping ghost order not found in DB. orderId={}", sell.orderId(), e);
+                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
                 continue;
             } catch (Exception e) {
-                // 체결 트랜잭션 실패(롤백): 꺼낸 주문을 대기열로 되돌리고 이번 틱 매칭 중단
+                // 체결 트랜잭션 실패(롤백): 주문은 주문장 제자리에 그대로 두고 이번 틱 매칭 중단
                 log.error("Sell trade execution failed. orderId={}", sell.orderId(), e);
-                orderQueueRegistry.orderEnqueue(sell);
                 return executed;
             }
 
             if (tradeResult == null) {
+                // DB 에서 이미 취소·체결 완료된 주문: 주문장에서 뺌
                 log.info("skip canceled order.");
+                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
                 continue;
             }
 
@@ -122,14 +122,10 @@ public class TradeMatchingService {
 
         while (leftQuantity > 0) {
 
-            var buy = orderQueueRegistry.pollBuy(stockCode);
+            OrderDto buy = orderQueueRegistry.peekBuy(stockCode).orElse(null);
 
-            if (buy == null) return executed;
-
-            if (buy.orderPrice() < tradePrice) {
-                orderQueueRegistry.orderEnqueue(buy);
-                return executed;
-            }
+            // 대기 주문이 없거나 가장 비싼 매수도 체결가보다 싸면 종료 (주문장은 그대로)
+            if (buy == null || buy.orderPrice() < tradePrice) return executed;
 
             int executable = Math.min(leftQuantity, buy.remainingQuantity());
 
@@ -137,18 +133,19 @@ public class TradeMatchingService {
             try {
                 tradeResult = tradeExecutionService.executeBuyTrade(buy, tradePrice, executable);
             } catch (OrderNotFoundException e) {
-                // DB 에 없는 유령 주문: 큐에 되돌리지 않고 버림 (되돌리면 매 틱 같은 실패로 이 쪽 매칭이 막힘)
+                // DB 에 없는 유령 주문: 주문장에서 버림
                 log.error("Dropping ghost order not found in DB. orderId={}", buy.orderId(), e);
+                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
                 continue;
             } catch (Exception e) {
-                // 체결 트랜잭션 실패(롤백): 꺼낸 주문을 대기열로 되돌리고 이번 틱 매칭 중단
+                // 체결 트랜잭션 실패(롤백): 주문은 주문장 제자리에 그대로 두고 이번 틱 매칭 중단
                 log.error("Buy trade execution failed. orderId={}", buy.orderId(), e);
-                orderQueueRegistry.orderEnqueue(buy);
                 return executed;
             }
 
             if (tradeResult == null) {
                 log.info("skip canceled order.");
+                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
                 continue;
             }
 
@@ -169,20 +166,12 @@ public class TradeMatchingService {
 
         while (leftQuantity > 0) {
 
-            var buy = orderQueueRegistry.pollBuy(stockCode);
-            var sell = orderQueueRegistry.pollSell(stockCode);
+            OrderDto buy = orderQueueRegistry.peekBuy(stockCode).orElse(null);
+            OrderDto sell = orderQueueRegistry.peekSell(stockCode).orElse(null);
 
-            if (buy == null || sell == null) {
-                if (buy != null) orderQueueRegistry.orderEnqueue(buy);
-                if (sell != null) orderQueueRegistry.orderEnqueue(sell);
-                break;
-            }
-
-            if (buy.orderPrice() < tradePrice || sell.orderPrice() > tradePrice) {
-                orderQueueRegistry.orderEnqueue(buy);
-                orderQueueRegistry.orderEnqueue(sell);
-                break;
-            }
+            // 동시호가는 매수·매도가 모두 있고 둘 다 가격 조건을 만족해야 체결 (아니면 주문장 그대로)
+            if (buy == null || sell == null) break;
+            if (buy.orderPrice() < tradePrice || sell.orderPrice() > tradePrice) break;
 
             int executable = Math.min(
                     leftQuantity,
@@ -193,15 +182,13 @@ public class TradeMatchingService {
             try {
                 sellResult = tradeExecutionService.executeSellTrade(sell, tradePrice, executable);
             } catch (OrderNotFoundException e) {
-                // 유령 매도 주문은 버리고, 매수는 대기열로 되돌린 뒤 다음 쌍으로
+                // 유령 매도 주문은 버리고(매수는 제자리) 다음 쌍으로
                 log.error("Dropping ghost order not found in DB. orderId={}", sell.orderId(), e);
-                orderQueueRegistry.orderEnqueue(buy);
+                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
                 continue;
             } catch (Exception e) {
-                // 매도 체결 실패(롤백): 아직 체결 전인 매수·매도 모두 대기열로 되돌리고 중단
+                // 매도 체결 실패(롤백): 매수·매도 모두 제자리에 두고 중단
                 log.error("Call auction sell execution failed. orderId={}", sell.orderId(), e);
-                orderQueueRegistry.orderEnqueue(buy);
-                orderQueueRegistry.orderEnqueue(sell);
                 break;
             }
 
@@ -213,6 +200,7 @@ public class TradeMatchingService {
                 executed = true;
             } else {
                 log.info("skip canceled order.");
+                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
             }
 
             TradeResult buyResult;
@@ -221,12 +209,12 @@ public class TradeMatchingService {
             } catch (OrderNotFoundException e) {
                 // 유령 매수 주문은 버림
                 log.error("Dropping ghost order not found in DB. orderId={}", buy.orderId(), e);
+                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
                 leftQuantity -= executable;
                 continue;
             } catch (Exception e) {
-                // 매수 체결 실패(롤백): 매도는 이미 처리됐으므로 매수만 대기열로 되돌리고 중단
+                // 매수 체결 실패(롤백): 매도는 이미 처리됐으므로 매수만 제자리에 두고 중단
                 log.error("Call auction buy execution failed. orderId={}", buy.orderId(), e);
-                orderQueueRegistry.orderEnqueue(buy);
                 break;
             }
 
@@ -236,6 +224,7 @@ public class TradeMatchingService {
                 executed = true;
             } else {
                 log.info("skip canceled order.");
+                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
             }
 
             leftQuantity -= executable;
@@ -245,9 +234,10 @@ public class TradeMatchingService {
 
     private void finalizeOrderAfterExecution(OrderDto order, int remainingQuantity) {
 
+        // 전량 체결이면 주문장에서 빼고, 부분 체결이면 잔량만 고침(자리 유지)
+        // 그 사이 취소되어 주문장에 없으면 되살리지 않음
         if (remainingQuantity > 0) {
-
-            orderQueueRegistry.orderEnqueue(
+            orderQueueRegistry.replaceIfPresent(
                     new OrderDto(
                             order.orderId(),
                             order.username(),
@@ -264,6 +254,8 @@ public class TradeMatchingService {
                             order.originId()
                     )
             );
+        } else {
+            orderQueueRegistry.orderCancel(order.orderId(), order.stockCode());
         }
 
         // 이하 체결 커밋 이후의 부가 작업: 실패해도 매칭을 중단하지 않음 (체결 결과는 이미 DB에 반영됨)

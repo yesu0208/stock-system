@@ -1,8 +1,7 @@
 package arile.toy.stocksystem.bffserver.account.event.subscriber;
 
 import arile.toy.stocksystem.bffserver.account.event.AccountUpdateEvent;
-import arile.toy.stocksystem.bffserver.account.service.AccountPushService;
-import arile.toy.stocksystem.bffserver.portfolio.service.PortfolioPushService;
+import arile.toy.stocksystem.bffserver.account.service.ValuationPushScheduler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,8 +17,8 @@ import java.nio.charset.StandardCharsets;
 public class RedisAccountUpdateEventSubscriber implements MessageListener {
 
     private final ObjectMapper objectMapper;
-    private final AccountPushService accountPushService;
-    private final PortfolioPushService portfolioPushService;
+    // 계좌를 한 번만 읽어 계좌·포트폴리오를 함께 보냄
+    private final ValuationPushScheduler valuationPushScheduler;
 
     @Override
     public void onMessage(Message message, byte[] pattern) {
@@ -35,8 +34,7 @@ public class RedisAccountUpdateEventSubscriber implements MessageListener {
                             AccountUpdateEvent.class
                     );
 
-            accountPushService.push(event.username());
-            portfolioPushService.push(event.username());
+            valuationPushScheduler.pushNow(event.username());
         } catch (Exception e) {
             log.warn("AccountUpdateEvent:readValue error", e);
         }

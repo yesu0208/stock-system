@@ -2,6 +2,11 @@
 market-phase:
   force-open: ${MARKET_PHASE_FORCE_OPEN:false}
 
+# 시세 틱 처리 레인 수 (종목 코드 해시로 나눔, 같은 종목은 항상 같은 레인)
+stock:
+  tick-executor:
+    lanes: ${STOCK_TICK_EXECUTOR_LANES:4}
+
 loadtest:
   fake-tick:
     enabled: ${LOADTEST_FAKE_TICK_ENABLED:false}
@@ -153,6 +158,9 @@ spring:
     url: ${LOCAL_DB_URL}
     username: ${LOCAL_DB_USER}
     password: ${LOCAL_DB_PW}
+    # 시세 틱이 종목별 레인(기본 4개)에서 동시에 체결 트랜잭션을 열므로 기본 10개에서 늘림
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
   jpa:
     open-in-view: false
     defer-datasource-initialization: true

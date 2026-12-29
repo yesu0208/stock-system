@@ -425,6 +425,33 @@ class TradeMatchingServiceTest {
         }
     }
 
+    @DisplayName("체결하는 동안 취소되어 주문장에서 빠진 부분 체결 주문은 되살리지 않는다")
+    @Test
+    void givenCanceledDuringExecution_whenPartiallyFilled_thenNotResurrected() {
+        enqueue(order(1L, OrderType.SELL, 69_000, 10, T0));
+        given(tradeExecutionService.executeSellTrade(argThat(o -> o != null && o.orderId().equals(1L)), eq(70_000), eq(5)))
+                .willAnswer(inv -> {
+                    orderQueueRegistry.orderCancel(1L, STOCK_CODE);   // 체결 중에 취소가 먼저 주문장에서 뺌
+                    return result(inv.getArgument(0), TradeType.SELL, 70_000, 5);
+                });
+
+        sut.getExternalTickMessageAndTrade(tick(70_000, 5, "1"));
+
+        assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).isEmpty();
+    }
+
+    @DisplayName("가격이 맞지 않으면 주문장을 건드리지 않는다 (꺼냈다 넣기 없음)")
+    @Test
+    void givenPriceMismatch_whenTick_thenBookUntouched() {
+        enqueue(order(1L, OrderType.SELL, 71_000, 10, T0));
+
+        sut.getExternalTickMessageAndTrade(tick(70_000, 5, "1"));
+
+        then(orderQueueRegistry).should(never()).pollSell(STOCK_CODE);
+        then(orderQueueRegistry).should(never()).orderCancel(1L, STOCK_CODE);
+        assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).hasSize(1);
+    }
+
     @DisplayName("알 수 없는 체결 구분이면 아무것도 하지 않는다")
     @Test
     void givenUnknownTradingType_whenTick_thenDoesNothing() {

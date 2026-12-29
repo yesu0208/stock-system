@@ -83,7 +83,7 @@ public class JwtService {
 
     /**
      * 액세스 토큰의 사용자·권한·발급 시각 (만료면 null)
-     * role 이 null 이면 이 변경 이전에 발급된 토큰 → 호출부가 DB 로 권한을 확인
+     * role 이 null 이면 role 클레임이 없는 예전 토큰 → 호출부가 DB 로 권한을 확인
      */
     public AccessTokenClaims parseAccessToken(String token) {
         try {

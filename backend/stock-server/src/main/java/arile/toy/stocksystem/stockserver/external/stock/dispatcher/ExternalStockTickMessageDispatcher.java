@@ -1,9 +1,12 @@
 package arile.toy.stocksystem.stockserver.external.stock.dispatcher;
 
+import arile.toy.stocksystem.stockserver.external.stock.executor.StockTickExecutor;
 import arile.toy.stocksystem.stockserver.external.stock.handler.BidAskPriceTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.handler.StateTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.handler.StockSummaryTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.handler.TradePriceTickMessageHandler;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser.ParsedTradeTick;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -17,6 +20,7 @@ public class ExternalStockTickMessageDispatcher {
     private final TradePriceTickMessageHandler tradePriceTickMessageHandler;
     private final BidAskPriceTickMessageHandler bidAskPriceTickMessageHandler;
     private final StockSummaryTickMessageHandler stockSummaryTickMessageHandler;
+    private final StockTickExecutor stockTickExecutor;   // 종목별 단일 실행기
 
     public void dispatch(String message) {
 
@@ -30,8 +34,18 @@ public class ExternalStockTickMessageDispatcher {
             String trId = parts[1];
 
             if (trId.equals("H0STCNT0")) {
-                runSafely("tradePrice", () -> tradePriceTickMessageHandler.handle(message));
-                runSafely("stockSummary", () -> stockSummaryTickMessageHandler.handle(message));
+                // 한 번만 파싱하고, 레코드마다 그 종목의 레인에서 체결가 처리 → 요약 처리 순으로 실행
+                // (WebSocket 스레드는 파싱·분배만 하고 바로 다음 메시지를 받음)
+                for (ParsedTradeTick tick : TradePriceTickParser.parse(message)) {
+                    stockTickExecutor.execute(tick.stockCode(), () -> {
+                        if (tick.trade() != null) {
+                            runSafely("tradePrice", () -> tradePriceTickMessageHandler.process(tick.trade()));
+                        }
+                        if (tick.summary() != null) {
+                            runSafely("stockSummary", () -> stockSummaryTickMessageHandler.process(tick.summary()));
+                        }
+                    });
+                }
             } else {
                 runSafely("bidAskPrice", () -> bidAskPriceTickMessageHandler.handle(message));
             }
