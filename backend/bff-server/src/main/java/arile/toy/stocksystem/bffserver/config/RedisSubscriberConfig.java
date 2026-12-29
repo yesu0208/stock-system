@@ -8,6 +8,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
+import jakarta.annotation.PreDestroy;
 
 @Configuration
 @RequiredArgsConstructor
@@ -28,6 +31,8 @@ public class RedisSubscriberConfig {
                 new RedisMessageListenerContainer();
 
         container.setConnectionFactory(redisConnectionFactory);
+        // 메시지 처리 실행기를 고정 크기로 (지정하지 않으면 메시지마다 새 스레드를 만듦)
+        container.setTaskExecutor(redisListenerExecutor);
 
         container.addMessageListener(
                 redisStockSummaryEventSubscriber,
@@ -60,5 +65,30 @@ public class RedisSubscriberConfig {
         );
 
         return container;
+    }
+
+    /**
+     * Redis Pub/Sub 메시지 처리 스레드풀.
+     * 큐가 가득 차면 구독 스레드가 직접 처리(CallerRunsPolicy) → 메시지를 버리지 않고 자연스럽게 속도를 늦춤.
+     * 빈(@Bean)으로 등록하지 않음: Executor 빈이 생기면 Spring Boot 기본 applicationTaskExecutor 자동 구성이 꺼질 수 있음
+     */
+    private final ThreadPoolTaskExecutor redisListenerExecutor = createListenerExecutor();
+
+    private static ThreadPoolTaskExecutor createListenerExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(10_000);
+        executor.setThreadNamePrefix("redis-listener-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(5);
+        executor.initialize();
+        return executor;
+    }
+
+    @PreDestroy
+    public void shutdownListenerExecutor() {
+        redisListenerExecutor.shutdown();
     }
 }

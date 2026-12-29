@@ -15,6 +15,7 @@ import arile.toy.stocksystem.bffserver.rank.dto.RankResponse;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.trailingstop.repository.BffServerTrailingStopResponseRepository;
 import arile.toy.stocksystem.bffserver.user.dto.Role;
 import arile.toy.stocksystem.bffserver.user.dto.UserDto;
@@ -65,6 +66,7 @@ class AdminControllerTest {
     @MockitoBean private BffServerTrailingStopResponseRepository trailingStopResponseRepository;
     @MockitoBean private BffServerAlertResponseRepository alertResponseRepository;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private SlackNotifier slackNotifier;
 
     private static RequestPostProcessor admin() {

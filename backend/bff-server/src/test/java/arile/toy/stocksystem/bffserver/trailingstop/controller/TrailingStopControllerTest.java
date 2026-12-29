@@ -8,6 +8,7 @@ import arile.toy.stocksystem.bffserver.market.phase.BffServerMarketPhaseRegistry
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.trailingstop.dto.TrailingStopRequest;
 import arile.toy.stocksystem.bffserver.trailingstop.dto.TrailingStopResponse;
 import arile.toy.stocksystem.bffserver.trailingstop.dto.TrailingStopType;
@@ -60,6 +61,7 @@ class TrailingStopControllerTest {
     @MockitoBean private BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     @MockitoBean private LeverageAccessValidator leverageAccessValidator;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
 

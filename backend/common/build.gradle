@@ -1,4 +1,4 @@
-// 공통 모듈: 서버들이 함께 쓰는 Redis Stream 컨슈머 기반 클래스
+// 공통 모듈: 서버들이 함께 쓰는 Redis Stream 컨슈머 기반 클래스, Redis 연결 풀 설정
 // 의존성은 각 서버가 이미 가지고 있으므로 compileOnly 로만 둠 (버전은 Spring Boot BOM 기준)
 dependencyManagement {
     imports {
@@ -8,12 +8,16 @@ dependencyManagement {
 
 dependencies {
     compileOnly 'org.springframework.data:spring-data-redis'
+    compileOnly 'org.apache.commons:commons-pool2'
+    compileOnly 'io.lettuce:lettuce-core'
     compileOnly 'org.springframework:spring-context'
     compileOnly 'io.micrometer:micrometer-core'
     compileOnly 'jakarta.annotation:jakarta.annotation-api'
     compileOnly 'org.slf4j:slf4j-api'
 
     testImplementation 'org.springframework.data:spring-data-redis'
+    testImplementation 'org.apache.commons:commons-pool2'
+    testImplementation 'io.lettuce:lettuce-core'
     testImplementation 'org.springframework:spring-context'
     testImplementation 'io.micrometer:micrometer-core'
     testImplementation 'jakarta.annotation:jakarta.annotation-api'

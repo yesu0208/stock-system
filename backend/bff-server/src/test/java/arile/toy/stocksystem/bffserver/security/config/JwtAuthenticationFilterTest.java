@@ -3,6 +3,7 @@ package arile.toy.stocksystem.bffserver.security.config;
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +24,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetails;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
@@ -35,6 +37,12 @@ class JwtAuthenticationFilterTest {
 
     @Mock private JwtService jwtService;
     @Mock private UserService userService;
+    @Mock private TokenRevocationService tokenRevocationService;
+
+    // 토큰의 role 클레임으로 인증 (DB 조회 없음). role 이 없으면(이전 발급 토큰) DB 로 확인
+    private static final Instant ISSUED = Instant.parse("2026-12-24T01:00:00Z");
+    private static final JwtService.AccessTokenClaims WITH_ROLE = new JwtService.AccessTokenClaims("user1", "ROLE_USER", ISSUED);
+    private static final JwtService.AccessTokenClaims LEGACY = new JwtService.AccessTokenClaims("user1", null, ISSUED);
 
     @InjectMocks
     private JwtAuthenticationFilter filter;
@@ -86,12 +94,12 @@ class JwtAuthenticationFilterTest {
     @ValueSource(strings = {"/api/v1/news", "/api/v1/stocks/005930", "/api/v1/stocks/market/popular"})
     @DisplayName("뉴스·시세 정보 경로는 토큰을 검사해 인증 정보를 설정한다 (로그인 사용자 전용)")
     void externalDataApis_validateToken(String path) throws Exception {
-        given(jwtService.getUsernameFromAccessToken("valid-token")).willReturn("user1");
-        given(userService.loadUserByUsername("user1")).willReturn(user);
+        given(jwtService.parseAccessToken("valid-token")).willReturn(WITH_ROLE);
 
         run(path, "Bearer valid-token");
 
-        assertThat(currentAuthentication().getPrincipal()).isEqualTo(user);
+        assertThat(((UserDetails) currentAuthentication().getPrincipal()).getUsername()).isEqualTo("user1");
+        verifyNoInteractions(userService);
     }
 
     @Test
@@ -117,19 +125,42 @@ class JwtAuthenticationFilterTest {
     // ===================== 정상 인증 =====================
 
     @Test
-    @DisplayName("유효한 액세스 토큰이면 사용자 정보와 권한으로 인증을 설정하고 통과시킨다")
+    @DisplayName("유효한 액세스 토큰이면 토큰의 사용자·권한으로 인증을 설정하고 DB 는 조회하지 않는다")
     void validToken_authenticates() throws Exception {
-        given(jwtService.getUsernameFromAccessToken("valid-token")).willReturn("user1");
-        given(userService.loadUserByUsername("user1")).willReturn(user);
+        given(jwtService.parseAccessToken("valid-token")).willReturn(WITH_ROLE);
 
         MockFilterChain chain = run(PROTECTED_PATH, "Bearer valid-token");
 
         assertThat(chain.getRequest()).isNotNull();
         Authentication authentication = currentAuthentication();
         assertThat(authentication).isInstanceOf(UsernamePasswordAuthenticationToken.class);
-        assertThat(authentication.getPrincipal()).isEqualTo(user);
+        assertThat(((UserDetails) authentication.getPrincipal()).getUsername()).isEqualTo("user1");
         assertThat(authentication.getAuthorities()).extracting("authority").containsExactly("ROLE_USER");
         assertThat(authentication.getDetails()).isInstanceOf(WebAuthenticationDetails.class);
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("role 클레임이 없는 이전 토큰은 DB 로 사용자·권한을 확인한다")
+    void legacyToken_loadsFromDb() throws Exception {
+        given(jwtService.parseAccessToken("old-token")).willReturn(LEGACY);
+        given(userService.loadUserByUsername("user1")).willReturn(user);
+
+        run(PROTECTED_PATH, "Bearer old-token");
+
+        assertThat(currentAuthentication().getPrincipal()).isEqualTo(user);
+    }
+
+    @Test
+    @DisplayName("비밀번호 변경 등으로 무효화된 토큰이면 인증하지 않는다")
+    void revokedToken_passesWithoutAuth() throws Exception {
+        given(jwtService.parseAccessToken("valid-token")).willReturn(WITH_ROLE);
+        given(tokenRevocationService.isRevoked("user1", ISSUED)).willReturn(true);
+
+        MockFilterChain chain = run(PROTECTED_PATH, "Bearer valid-token");
+
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(currentAuthentication()).isNull();
     }
 
     @Test
@@ -138,7 +169,7 @@ class JwtAuthenticationFilterTest {
         UsernamePasswordAuthenticationToken existing =
                 new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
         SecurityContextHolder.getContext().setAuthentication(existing);
-        given(jwtService.getUsernameFromAccessToken("valid-token")).willReturn("user1");
+        given(jwtService.parseAccessToken("valid-token")).willReturn(WITH_ROLE);
 
         MockFilterChain chain = run(PROTECTED_PATH, "Bearer valid-token");
 
@@ -152,7 +183,7 @@ class JwtAuthenticationFilterTest {
     @Test
     @DisplayName("만료된 토큰이면 인증 없이 통과시킨다 (이후 401 → 프론트가 재발급)")
     void expiredToken_passesWithoutAuth() throws Exception {
-        given(jwtService.getUsernameFromAccessToken("expired-token")).willReturn(null);
+        given(jwtService.parseAccessToken("expired-token")).willReturn(null);
 
         MockFilterChain chain = run(PROTECTED_PATH, "Bearer expired-token");
 
@@ -166,12 +197,13 @@ class JwtAuthenticationFilterTest {
     @DisplayName("위조·손상된 토큰, 빈 토큰, 탈퇴한 사용자면 예외 없이 인증 없이 통과시켜 이후 401 흐름으로 넘긴다")
     void invalidToken_passesWithoutAuth(String failure) throws Exception {
         switch (failure) {
-            case "jwt" -> given(jwtService.getUsernameFromAccessToken("bad-token"))
+            case "jwt" -> given(jwtService.parseAccessToken("bad-token"))
                     .willThrow(new JwtException("invalid signature"));
-            case "blank" -> given(jwtService.getUsernameFromAccessToken("bad-token"))
+            case "blank" -> given(jwtService.parseAccessToken("bad-token"))
                     .willThrow(new IllegalArgumentException("CharSequence cannot be null or empty."));
             case "userNotFound" -> {
-                given(jwtService.getUsernameFromAccessToken("bad-token")).willReturn("deleted-user");
+                given(jwtService.parseAccessToken("bad-token"))
+                        .willReturn(new JwtService.AccessTokenClaims("deleted-user", null, ISSUED));
                 given(userService.loadUserByUsername("deleted-user")).willThrow(new UserNotFoundException());
             }
         }
@@ -188,7 +220,7 @@ class JwtAuthenticationFilterTest {
         UsernamePasswordAuthenticationToken stale =
                 new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
         SecurityContextHolder.getContext().setAuthentication(stale);
-        given(jwtService.getUsernameFromAccessToken("bad-token")).willThrow(new JwtException("invalid"));
+        given(jwtService.parseAccessToken("bad-token")).willThrow(new JwtException("invalid"));
 
         run(PROTECTED_PATH, "Bearer bad-token");
 

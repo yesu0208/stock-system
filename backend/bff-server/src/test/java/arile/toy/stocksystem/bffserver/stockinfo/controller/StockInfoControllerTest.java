@@ -4,6 +4,7 @@ import arile.toy.stocksystem.bffserver.exception.ClientErrorException;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.stockinfo.dto.*;
 import arile.toy.stocksystem.bffserver.stockinfo.service.StockInfoService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
@@ -43,6 +44,7 @@ class StockInfoControllerTest {
 
     @MockitoBean private StockInfoService stockInfoService;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
 

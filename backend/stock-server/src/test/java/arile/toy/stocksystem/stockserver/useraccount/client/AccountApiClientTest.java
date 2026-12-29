@@ -200,6 +200,25 @@ class AccountApiClientTest {
         server.verify();
     }
 
+    @DisplayName("정산 요청은 정산 전용 클라이언트(긴 읽기 타임아웃)로 보낸다")
+    @Test
+    void settlementUsesDedicatedClient() {
+        RestClient.Builder settlementBuilder = RestClient.builder();
+        MockRestServiceServer settlementServer = MockRestServiceServer.bindTo(settlementBuilder).build();
+        RestClient.Builder mainBuilder = RestClient.builder();
+        MockRestServiceServer mainServer = MockRestServiceServer.bindTo(mainBuilder).build();
+        AccountApiClient client = new AccountApiClient(mainBuilder.build(), settlementBuilder.build(), accountCommandRecorder);
+        ReflectionTestUtils.setField(client, "baseUrl", BASE_URL);
+        settlementServer.expect(requestTo(BASE_URL + "/internal/accounts/settle-all")).andRespond(withSuccess());
+        settlementServer.expect(requestTo(BASE_URL + "/internal/accounts/settle")).andRespond(withSuccess());
+
+        client.settleAll();
+        client.settle(Set.of("user"));
+
+        settlementServer.verify();
+        mainServer.verify();   // 기본 클라이언트로는 아무 요청도 나가지 않음
+    }
+
     @DisplayName("정산 요청이 서버 오류로 실패해도 예외를 던지지 않는다")
     @Test
     void givenServerError_whenSettling_thenNoException() {

@@ -12,6 +12,7 @@ import arile.toy.stocksystem.bffserver.otoco.controller.OtocoHistoryController;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.trailingstop.client.TrailingStopHistoryApiClient;
 import arile.toy.stocksystem.bffserver.trailingstop.controller.TrailingStopHistoryController;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
@@ -66,6 +67,7 @@ class HistoryControllersTest {
     @MockitoBean private TrailingStopHistoryApiClient trailingStopClient;
     @MockitoBean private OtocoHistoryApiClient otocoClient;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
 

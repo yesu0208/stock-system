@@ -41,12 +41,15 @@ class BffRedisConfigTest {
     @Test
     @DisplayName("host/port로 Lettuce standalone 커넥션 팩토리를 생성한다")
     void redisConnectionFactory() {
-        RedisConnectionFactory factory = config.redisConnectionFactory("redis-host", 6380);
+        RedisConnectionFactory factory = config.redisConnectionFactory("redis-host", 6380, 8);
 
         assertThat(factory).isInstanceOf(LettuceConnectionFactory.class);
         LettuceConnectionFactory lettuce = (LettuceConnectionFactory) factory;
         assertThat(lettuce.getStandaloneConfiguration().getHostName()).isEqualTo("redis-host");
         assertThat(lettuce.getStandaloneConfiguration().getPort()).isEqualTo(6380);
+        // 연결 풀 사용 (블로킹 XREADGROUP 이 연결을 새로 만들지 않게)
+        assertThat(lettuce.getClientConfiguration())
+                .isInstanceOf(org.springframework.data.redis.connection.lettuce.LettucePoolingClientConfiguration.class);
     }
 
     @Test

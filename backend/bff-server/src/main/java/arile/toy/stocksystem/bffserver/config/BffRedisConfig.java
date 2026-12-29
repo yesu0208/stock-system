@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.bffserver.config;
 
+import arile.toy.stocksystem.common.redis.PooledRedisConnectionFactory;
 import arile.toy.stocksystem.bffserver.alert.dto.AlertResponseMessage;
 import arile.toy.stocksystem.bffserver.autoorder.dto.AutoOrderResponseMessage;
 import arile.toy.stocksystem.bffserver.external.stock.message.BffServerBidAskPriceTickMessage;
@@ -12,8 +13,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.JacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
@@ -24,12 +23,11 @@ public class BffRedisConfig {
     @Bean
     RedisConnectionFactory redisConnectionFactory(
             @Value("${redis.host}") String redisHost,
-            @Value("${redis.port}") int redisPort
+            @Value("${redis.port}") int redisPort,
+            @Value("${redis.pool.max-total:16}") int redisPoolMaxTotal
     ) {
-        var config = new RedisStandaloneConfiguration();
-        config.setHostName(redisHost);
-        config.setPort(redisPort);
-        return new LettuceConnectionFactory(config);
+        // 연결 풀 사용 (블로킹 XREADGROUP 이 호출마다 연결을 새로 만들지 않게)
+        return PooledRedisConnectionFactory.create(redisHost, redisPort, redisPoolMaxTotal);
     }
 
     @Bean

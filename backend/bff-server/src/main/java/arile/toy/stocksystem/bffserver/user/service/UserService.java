@@ -7,6 +7,7 @@ import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Instant;
 import java.util.List;
 
 @Service
@@ -39,6 +41,7 @@ public class UserService implements UserDetailsService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final ProfileImageStorage profileImageStorage;
     private final SlackNotifier slackNotifier;
+    private final TokenRevocationService tokenRevocationService;
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UserNotFoundException {
@@ -115,6 +118,9 @@ public class UserService implements UserDetailsService {
         }
 
         userEntity.changePassword(bCryptPasswordEncoder.encode(request.newPassword()));
+
+        // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게
+        tokenRevocationService.revokeTokensIssuedBefore(username, Instant.now());
 
         return UserDto.fromEntity(userEntity);
     }

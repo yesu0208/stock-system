@@ -4,6 +4,7 @@ import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoi
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import io.jsonwebtoken.ExpiredJwtException;
@@ -45,6 +46,7 @@ class AuthControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private RefreshTokenRepository refreshTokenRepository;
     @MockitoBean private SlackNotifier slackNotifier;

@@ -6,6 +6,7 @@ import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.dto.ChangeNicknameRequest;
 import arile.toy.stocksystem.bffserver.user.dto.ChangePasswordRequest;
 import arile.toy.stocksystem.bffserver.user.dto.Role;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
@@ -63,6 +65,7 @@ class UserServiceTest {
     @Mock private ProfileImageStorage profileImageStorage;
     @Mock private SlackNotifier slackNotifier;
     @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
+    @Mock private TokenRevocationService tokenRevocationService;
 
     @InjectMocks
     private UserService userService;
@@ -304,6 +307,8 @@ class UserServiceTest {
             userService.changePassword(USERNAME, new ChangePasswordRequest("old-pw", "new-pw1!"));
 
             assertThat(entity.getPassword()).isEqualTo("encoded-new");
+            // 이전에 발급된 토큰(다른 기기 포함)을 무효화
+            verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
         }
 
         @Test
@@ -316,6 +321,7 @@ class UserServiceTest {
                     .isInstanceOf(PasswordMismatchException.class);
 
             assertThat(entity.getPassword()).isEqualTo("encoded-pw");
+            verifyNoInteractions(tokenRevocationService);
         }
 
         @Test
