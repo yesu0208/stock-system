@@ -147,7 +147,7 @@ class TrailingStopServiceTest {
             then(trailingStopRepository).should(times(2)).save(captor.capture());
             assertThat(captor.getValue().getTrailingStopStatus()).isEqualTo(TrailingStopStatus.CANCELED);
             then(trailingStopBookRegistry).should().remove(STOCK_CODE, 1L);
-            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE));
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE), any());
             then(trailingStopResponseEventPublisher).should().publishError(request, TrailingStopResultCode.INTERNAL_ERROR);
             then(stockServerTrailingStopResponseRepository).shouldHaveNoInteractions();
         }
@@ -170,7 +170,7 @@ class TrailingStopServiceTest {
                     .satisfies(e -> assertThat(e.getSuppressed()).singleElement()
                             .extracting(Throwable::getMessage).isEqualTo("cancel save error"));
 
-            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE));
+            then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(BUY_RESERVE), any());
         }
 
         @DisplayName("저장 자체가 실패하면 무효화 없이 예약분만 환불한다 (현물 매도 → 주식, 레버리지 매도 → 포지션)")
@@ -186,8 +186,8 @@ class TrailingStopServiceTest {
                     .isInstanceOf(IllegalStateException.class);
 
             then(trailingStopBookRegistry).shouldHaveNoInteractions();
-            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10));
-            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10));
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(10), any());
+            then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(10), any());
         }
 
         @DisplayName("등록 후 Redis 응답 저장이 실패해도 예외 없이 응답을 발행한다 (재시도로 인한 중복 등록 방지)")
