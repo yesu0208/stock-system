@@ -181,4 +181,56 @@ class InMemorySingleStockOrderQueueTest {
             assertThat(queue.snapshotRanked(OrderType.BUY)).isEmpty();
         }
     }
+
+    // ===================== 가격별 줄 구조 =====================
+
+    @Nested
+    @DisplayName("가격별 줄 구조")
+    class PriceLevels {
+
+        @Test
+        @DisplayName("peek 은 최우선 주문을 꺼내지 않고 보여 준다")
+        void peekDoesNotRemove() {
+            queue.orderEnqueue(order(1, OrderType.SELL, 70_000, 0));
+
+            assertThat(queue.peekSell()).map(OrderDto::orderId).contains(1L);
+            assertThat(queue.peekSell()).map(OrderDto::orderId).contains(1L);
+            assertThat(queue.size(OrderType.SELL)).isEqualTo(1);
+            assertThat(queue.peekBuy()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("주문번호로 바로 취소하고, 그 가격에 주문이 없으면 가격 칸도 없앤다")
+        void removeById() {
+            queue.orderEnqueue(order(1, OrderType.BUY, 70_000, 0));
+            queue.orderEnqueue(order(2, OrderType.BUY, 71_000, 1));
+
+            assertThat(queue.removeByOrderId(2L)).isTrue();
+            assertThat(queue.removeByOrderId(2L)).isFalse();
+            assertThat(queue.removeByOrderId(99L)).isFalse();
+            assertThat(queue.peekBuy()).map(OrderDto::orderId).contains(1L);
+            assertThat(queue.size(OrderType.BUY)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("같은 주문이 다시 들어오면 중복으로 쌓지 않고 교체한다")
+        void duplicateReplaced() {
+            queue.orderEnqueue(order(1, OrderType.BUY, 70_000, 0));
+            queue.orderEnqueue(order(1, OrderType.BUY, 70_000, 0));
+
+            assertThat(queue.snapshotRanked(OrderType.BUY)).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("꺼낸 주문을 다시 넣으면 원래 자리(시간 우선)로 돌아간다")
+        void reEnqueueKeepsTimePriority() {
+            queue.orderEnqueue(order(1, OrderType.SELL, 70_000, 0));
+            queue.orderEnqueue(order(2, OrderType.SELL, 70_000, 1));
+
+            OrderDto first = queue.pollSell();
+            queue.orderEnqueue(first);
+
+            assertThat(queue.snapshotRanked(OrderType.SELL)).extracting(OrderDto::orderId).containsExactly(1L, 2L);
+        }
+    }
 }

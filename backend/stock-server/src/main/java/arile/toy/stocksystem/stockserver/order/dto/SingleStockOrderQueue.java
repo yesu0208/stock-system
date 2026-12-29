@@ -11,4 +11,7 @@ public interface SingleStockOrderQueue {
     OrderDto pollSell();
     boolean removeByOrderId(Long orderId);
     List<OrderDto> snapshotRanked(OrderType orderType);
+
+    /** 해당 방향 주문 수 */
+    int size(OrderType orderType);
 }
