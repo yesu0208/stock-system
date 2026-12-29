@@ -116,7 +116,7 @@ class OtocoServiceTest {
         then(otocoRepository).should(times(2)).save(captor.capture());
         assertThat(captor.getValue().getOtocoStatus()).isEqualTo(OtocoStatus.CANCELED);
         then(otocoEntryBookRegistry).should().remove("005930", 1L);
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE), any());
         then(otocoResponseEventPublisher).should().publishError(request, OtocoResultCode.INTERNAL_ERROR);
     }
 
@@ -139,7 +139,7 @@ class OtocoServiceTest {
                 .satisfies(e -> assertThat(e.getSuppressed()).singleElement()
                         .extracting(Throwable::getMessage).isEqualTo("cancel save error"));
 
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE), any());
     }
 
     @DisplayName("저장 자체가 실패하면 무효화 없이 환불만 하고 다시 던진다")
@@ -153,7 +153,7 @@ class OtocoServiceTest {
                 .hasMessage("db error");
 
         then(otocoEntryBookRegistry).shouldHaveNoInteractions();
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq("user"), eq(SPOT_RESERVE), any());
     }
 
     @DisplayName("등록 후 응답 캐시 저장이 실패해도 예외 없이 발행한다 (재시도로 인한 중복 등록 방지)")

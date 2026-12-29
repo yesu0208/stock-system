@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -57,6 +58,7 @@ public class OtocoService {
 
         // 예약 요청 ID (전송 재시도는 같은 ID → 한 번만 예약)
         String reserveRequestId = AccountApiClient.newRequestId("otoco-reserve");
+        Instant reservedAt = Instant.now();
 
         boolean reserved = accountApiClient.reserveCash(request.username(), reserveAmount, reserveRequestId);
         if (!reserved) {
@@ -91,7 +93,7 @@ public class OtocoService {
             }
 
             // 예약 무효화를 outbox 에 기록
-            accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount);
+            accountCommandRecorder.recordVoidCash(reserveRequestId, request.username(), reserveAmount, reservedAt);
             otocoResponseEventPublisher.publishError(request, OtocoResultCode.INTERNAL_ERROR);
             throw e;
         }
@@ -115,5 +117,17 @@ public class OtocoService {
     @org.springframework.transaction.annotation.Transactional
     public List<OtocoEntity> findAllUnfinishedOtocos(List<String> stockCodes) {
         return otocoRepository.findAllUnfinished(stockCodes);
+    }
+
+    /** warmup 용: 오늘 접수분만 */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public List<OtocoEntity> findAllUnfinishedOtocosSince(List<String> stockCodes, java.time.Instant since) {
+        return otocoRepository.findAllUnfinishedSince(stockCodes, since);
+    }
+
+    /** 장 전 정리 용: 전날까지 접수돼 남은 것 */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public List<OtocoEntity> findAllUnfinishedOtocosBefore(List<String> stockCodes, java.time.Instant before) {
+        return otocoRepository.findAllUnfinishedBefore(stockCodes, before);
     }
 }
