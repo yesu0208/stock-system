@@ -1,5 +1,5 @@
 """
-bff-server Lua 스크립트 실제 Redis 검증 (토큰 버킷)
+bff-server Lua 스크립트 실제 Redis 검증 (토큰 버킷, 로그인 실패 잠금)
 
 스크립트 파일(src/main/resources/redis/*.lua)을 그대로 실제 Redis 로 실행한다
 (Java 단위 테스트는 RedisTemplate 을 mock 하므로 스크립트 자체는 검증하지 못함).
@@ -18,6 +18,7 @@ import redis
 
 RESOURCES = pathlib.Path(__file__).resolve().parents[2] / "main/resources/redis"
 TOKEN_BUCKET = (RESOURCES / "token-bucket.lua").read_text(encoding="utf-8")
+LOGIN_FAILURE = (RESOURCES / "login-failure.lua").read_text(encoding="utf-8")
 
 
 @pytest.fixture()
@@ -60,3 +61,30 @@ def test_bucket_keys_are_per_user_and_expire(r):
     assert consume(r, key="rate:order:b", capacity=1, refill=0.5) == 1
     ttl = r.pttl("rate:order:a")
     assert 0 < ttl <= 3000   # 가득 차는 시간(2초) + 1초
+
+
+# ---------------------------------------------------------------- 로그인 실패
+
+def fail(r, key="auth:login-fail:u1", lock_ms=600000, max_failures=5):
+    return r.eval(LOGIN_FAILURE, 1, key, str(lock_ms), str(max_failures))
+
+
+def test_login_failure_counts_and_sets_ttl_on_first(r):
+    assert fail(r) == 1
+    assert 0 < r.pttl("auth:login-fail:u1") <= 600000
+    assert fail(r) == 2
+    assert r.get("auth:login-fail:u1") == "2"
+
+
+def test_login_failure_lock_ttl_restarts_at_threshold(r):
+    for _ in range(4):
+        fail(r, lock_ms=600000)
+    r.pexpire("auth:login-fail:u1", 1000)   # 처음 실패로부터 시간이 흘렀다고 가정
+    assert fail(r, lock_ms=600000) == 5
+    assert r.pttl("auth:login-fail:u1") > 590000   # 5번째 실패부터 다시 10분
+
+
+def test_login_failure_key_always_has_ttl(r):
+    for _ in range(7):
+        fail(r)
+    assert r.pttl("auth:login-fail:u1") > 0   # 만료 없는 키가 남지 않음 (영구 잠금 방지)
