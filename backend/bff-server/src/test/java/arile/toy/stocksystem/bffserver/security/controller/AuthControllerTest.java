@@ -1,7 +1,9 @@
 package arile.toy.stocksystem.bffserver.security.controller;
 
+import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
@@ -15,12 +17,16 @@ import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -31,11 +37,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class})
+@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class, RefreshTokenCookieWriter.class})   // 실제 쿠키 생성기
 @ActiveProfiles("test")
 class AuthControllerTest {
 
@@ -74,8 +81,13 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.accessToken").value("new-access"))
                 .andExpect(cookie().value("refreshToken", "new-refresh"))
                 .andExpect(cookie().httpOnly("refreshToken", true))
-                .andExpect(cookie().path("refreshToken", "/"))
-                .andExpect(cookie().maxAge("refreshToken", 7 * 24 * 60 * 60));
+                .andExpect(cookie().path("refreshToken", "/api/v1"))   // 재발급·로그아웃 경로에만
+                .andExpect(cookie().maxAge("refreshToken", 7 * 24 * 60 * 60))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(allOf(
+                        containsString("refreshToken=new-refresh"), containsString("SameSite=Strict")))))
+                // 이전 버전의 Path=/ 쿠키는 지움
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(allOf(
+                        containsString("refreshToken=;"), containsString("Path=/;"), containsString("Max-Age=0")))));
 
         // 기존 토큰을 먼저 폐기한 뒤 새 토큰을 저장한다 (재사용 방지)
         InOrder inOrder = inOrder(refreshTokenRepository);
@@ -124,7 +136,7 @@ class AuthControllerTest {
         givenValidOldToken();
         given(refreshTokenRepository.exists("jti-old")).willReturn(true);
         given(userService.loadUserByUsername("user1"))
-                .willThrow(new arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException());
+                .willThrow(new UserNotFoundException());
 
         mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
                 .andExpect(status().isUnauthorized());

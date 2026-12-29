@@ -1,9 +1,9 @@
 package arile.toy.stocksystem.bffserver.security.controller;
 
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,6 +23,7 @@ public class AuthController {
     private final JwtService jwtService;
     private final UserService userService;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final RefreshTokenCookieWriter refreshTokenCookieWriter;
 
     @PostMapping("/refresh")
     public ResponseEntity<?> refreshToken(
@@ -56,12 +57,8 @@ public class AuthController {
                     jwtService.getRefreshValidity()
             );
 
-            Cookie refreshCookie = new Cookie("refreshToken", newRefreshToken);
-            refreshCookie.setHttpOnly(true);
-            refreshCookie.setSecure(false);
-            refreshCookie.setPath("/");
-            refreshCookie.setMaxAge((int) jwtService.getRefreshValidity() / 1000);
-            response.addCookie(refreshCookie);
+            // Secure·SameSite·Path 를 한곳에서
+            refreshTokenCookieWriter.write(response, newRefreshToken, jwtService.getRefreshValidity());
 
             return ResponseEntity.ok(Map.of("accessToken", newAccessToken));
 
