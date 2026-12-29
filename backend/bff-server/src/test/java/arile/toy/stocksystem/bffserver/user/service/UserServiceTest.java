@@ -5,6 +5,7 @@ import arile.toy.stocksystem.bffserver.exception.user.NicknameAlreadyExistsExcep
 import arile.toy.stocksystem.bffserver.exception.user.PasswordMismatchException;
 import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
@@ -69,6 +71,9 @@ class UserServiceTest {
     @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
     @Mock private TokenRevocationService tokenRevocationService;
     @Mock private LoginAttemptService loginAttemptService;
+    @Spy
+    private RefreshTokenCookieWriter refreshTokenCookieWriter =
+            new RefreshTokenCookieWriter(false, "Strict");
 
     @InjectMocks
     private UserService userService;
@@ -264,8 +269,9 @@ class UserServiceTest {
             assertThat(cookie).isNotNull();
             assertThat(cookie.getValue()).isEqualTo("refresh");
             assertThat(cookie.isHttpOnly()).isTrue();
-            assertThat(cookie.getPath()).isEqualTo("/");
+            assertThat(cookie.getPath()).isEqualTo("/api/v1");
             assertThat(cookie.getMaxAge()).isEqualTo(7 * 24 * 60 * 60);
+            assertThat(response.getHeaders("Set-Cookie")).anySatisfy(h -> assertThat(h).contains("SameSite=Strict"));
             // 잠금 확인 후 성공하면 실패 기록 삭제
             verify(loginAttemptService).checkNotLocked(USERNAME);
             verify(loginAttemptService).reset(USERNAME);
