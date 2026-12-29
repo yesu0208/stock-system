@@ -226,4 +226,16 @@ class StockInfoServiceTest {
 
         assertThat(response.upjongName()).isEmpty();
     }
+
+    @Test
+    @DisplayName("종목 코드는 6자리 숫자, 업종 번호는 숫자만 — 아니면 400 (네이버 호출 없음)")
+    void validatesInput() {
+        assertThatThrownBy(() -> service.getForeignInstitutionTrades("00593", 1))
+                .isInstanceOf(ClientErrorException.class);
+        assertThatThrownBy(() -> service.getStockInfo("12345")).isInstanceOf(ClientErrorException.class);
+        assertThatThrownBy(() -> service.getStockInfo("../x")).isInstanceOf(ClientErrorException.class);
+        assertThatThrownBy(() -> service.getStockDetailExtra("00593A")).isInstanceOf(ClientErrorException.class);
+        assertThatThrownBy(() -> service.getUpjongStocks("1a")).isInstanceOf(ClientErrorException.class);
+        verifyNoInteractions(crawler);
+    }
 }
