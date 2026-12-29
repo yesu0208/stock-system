@@ -6,9 +6,14 @@ import arile.toy.stocksystem.bffserver.rank.dto.RankResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
@@ -29,6 +34,28 @@ public class RankApiClient {
         } catch (RestClientException e) {
             log.warn("Rank API call failed. username={}", username, e);
             return null;
+        }
+    }
+
+    /**
+     * 전체 사용자 랭크를 한 번에 (관리자 사용자 목록용, 사용자마다 따로 부르지 않게)
+     * 실패하면 빈 맵 → 목록은 랭크 없이 표시 (개별 조회 실패 때와 같음)
+     */
+    public Map<String, RankResponse> getAllRanks() {
+        try {
+            List<RankResponse> ranks = restClient.get()
+                    .uri(baseUrl + "/internal/ranks")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<List<RankResponse>>() {});
+            if (ranks == null) {
+                return Map.of();
+            }
+            Map<String, RankResponse> byUsername = new HashMap<>();
+            ranks.forEach(rank -> byUsername.put(rank.username(), rank));
+            return byUsername;
+        } catch (RestClientException e) {
+            log.warn("Rank list API call failed.", e);
+            return Map.of();
         }
     }
 

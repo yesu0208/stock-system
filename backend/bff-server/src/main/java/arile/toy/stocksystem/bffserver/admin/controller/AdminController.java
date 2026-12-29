@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 관리자 전용 API. /api/v1/admin/** 는 SecurityConfig에서 ROLE_ADMIN으로 제한
@@ -50,8 +51,10 @@ public class AdminController {
     /** 유저 목록 화면 */
     @GetMapping
     public List<UserDto> getAllUsers() {
+        // 랭크를 한 번에 받아 붙임 (사용자마다 account-server 를 호출하면 N+1)
+        Map<String, RankResponse> ranks = rankApiClient.getAllRanks();
         return userService.getAllUsers().stream()
-                .map(user -> user.withRank(rankApiClient.getRank(user.username())))
+                .map(user -> user.withRank(ranks.get(user.username())))
                 .toList();
     }
 

@@ -35,7 +35,9 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -44,6 +46,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.never;
 
 @WebMvcTest(AdminController.class)
 @Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class})
@@ -96,14 +99,16 @@ class AdminControllerTest {
     @DisplayName("GET /admin/users: 전체 사용자 목록에 각자의 랭크를 붙여 반환한다 (랭크 조회 실패 시 랭크 없음)")
     void getAllUsers() throws Exception {
         given(userService.getAllUsers()).willReturn(List.of(dto("user1"), dto("user2")));
-        given(rankApiClient.getRank("user1")).willReturn(rank("user1", "GOLD"));
-        given(rankApiClient.getRank("user2")).willReturn(null);
+        // 랭크는 한 번에 조회 (사용자마다 호출하지 않음)
+        given(rankApiClient.getAllRanks()).willReturn(Map.of("user1", rank("user1", "GOLD")));
 
         mockMvc.perform(get(BASE).with(admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].rank.tier").value("GOLD"))
                 .andExpect(jsonPath("$[1].rank").doesNotExist());
+
+        verify(rankApiClient, never()).getRank(anyString());
     }
 
     @Test
