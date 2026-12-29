@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.bffserver.stomp.config;
 
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -8,7 +9,9 @@ import org.springframework.messaging.simp.config.SimpleBrokerRegistration;
 import org.springframework.web.socket.config.annotation.SockJsServiceRegistration;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRegistration;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -17,8 +20,9 @@ import static org.mockito.Mockito.verify;
 
 class StompConfigTest {
 
-    // 허용 Origin 은 설정값(기본 frontend.url)
-    private final StompConfig config = new StompConfig(new String[]{"https://stock-system.cloud"});
+    // 허용 Origin 은 설정값(기본 frontend.url), 토큰 폐기 때 끊을 세션 기록기
+    private final WebSocketSessionRegistry sessionRegistry = new WebSocketSessionRegistry();
+    private final StompConfig config = new StompConfig(sessionRegistry, new String[]{"https://stock-system.cloud"});
 
     @Test
     @DisplayName("주식·주문 웹소켓 접속 주소를 SockJS로 등록한다 (프론트 RealtimeContext의 접속 주소와 일치해야 함)")
@@ -48,5 +52,15 @@ class StompConfigTest {
         verify(registry).enableSimpleBroker("/sub");
         verify(registry).setApplicationDestinationPrefixes("/app");
         verify(registry).setUserDestinationPrefix("/user");
+    }
+
+    @Test
+    @DisplayName("WebSocket 전송 설정에 세션 기록 데코레이터를 등록한다")
+    void configureWebSocketTransport() {
+        var registration = mock(WebSocketTransportRegistration.class);
+
+        config.configureWebSocketTransport(registration);
+
+        verify(registration).addDecoratorFactory(any());
     }
 }
