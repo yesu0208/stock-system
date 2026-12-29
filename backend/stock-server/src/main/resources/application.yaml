@@ -2,6 +2,11 @@
 market-phase:
   force-open: ${MARKET_PHASE_FORCE_OPEN:false}
 
+# 시세 틱 처리 레인 수 (종목 코드 해시로 나눔, 같은 종목은 항상 같은 레인)
+stock:
+  tick-executor:
+    lanes: ${STOCK_TICK_EXECUTOR_LANES:4}
+
 loadtest:
   fake-tick:
     enabled: ${LOADTEST_FAKE_TICK_ENABLED:false}
