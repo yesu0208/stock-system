@@ -36,6 +36,29 @@ public interface OtocoRepository extends JpaRepository<OtocoEntity, Long> {
 
     List<OtocoEntity> findAllByOtocoStatusInAndStockCodeIn(List<OtocoStatus> statuses, List<String> stockCodes);
 
+    /**
+     * warmup 용: since(오늘 0시 KST) 이후 접수분만 메모리에 올림.
+     * 날짜로 걸러, 마감 정리에 실패한 전날 항목이 다음 날 다시 매칭·발동 대상이 되지 않게 함
+     */
+    default List<OtocoEntity> findAllUnfinishedSince(List<String> stockCodes, Instant since) {
+        return findAllByOtocoStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(openStatusesOtocoEntity(), stockCodes, since);
+    }
+
+    /** 장 전 정리 용: before 이전에 접수돼 아직 열린 항목 (마감 정리 실패분) */
+    default List<OtocoEntity> findAllUnfinishedBefore(List<String> stockCodes, Instant before) {
+        return findAllByOtocoStatusInAndStockCodeInAndOrderTimeLessThan(openStatusesOtocoEntity(), stockCodes, before);
+    }
+
+    private static List<OtocoStatus> openStatusesOtocoEntity() {
+        return Arrays.stream(OtocoStatus.values())
+                .filter(OtocoStatus::isOpen)
+                .toList();
+    }
+
+    List<OtocoEntity> findAllByOtocoStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(List<OtocoStatus> statuses, List<String> stockCodes, Instant since);
+
+    List<OtocoEntity> findAllByOtocoStatusInAndStockCodeInAndOrderTimeLessThan(List<OtocoStatus> statuses, List<String> stockCodes, Instant before);
+
     @Query("""
             select o from OtocoEntity o
             where o.username = :username

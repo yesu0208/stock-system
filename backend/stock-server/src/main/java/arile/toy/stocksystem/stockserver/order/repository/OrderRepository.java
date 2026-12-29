@@ -31,6 +31,29 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 
     List<OrderEntity> findAllByOrderStatusInAndStockCodeIn(List<OrderStatus> statuses, List<String> stockCodes);
 
+    /**
+     * warmup 용: since(오늘 0시 KST) 이후 접수분만 메모리에 올림.
+     * 날짜로 걸러, 마감 정리에 실패한 전날 항목이 다음 날 다시 매칭·발동 대상이 되지 않게 함
+     */
+    default List<OrderEntity> findAllUnfilledSince(List<String> stockCodes, Instant since) {
+        return findAllByOrderStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(openStatusesOrderEntity(), stockCodes, since);
+    }
+
+    /** 장 전 정리 용: before 이전에 접수돼 아직 열린 항목 (마감 정리 실패분) */
+    default List<OrderEntity> findAllUnfilledBefore(List<String> stockCodes, Instant before) {
+        return findAllByOrderStatusInAndStockCodeInAndOrderTimeLessThan(openStatusesOrderEntity(), stockCodes, before);
+    }
+
+    private static List<OrderStatus> openStatusesOrderEntity() {
+        return Arrays.stream(OrderStatus.values())
+                .filter(OrderStatus::isOpen)
+                .toList();
+    }
+
+    List<OrderEntity> findAllByOrderStatusInAndStockCodeInAndOrderTimeGreaterThanEqual(List<OrderStatus> statuses, List<String> stockCodes, Instant since);
+
+    List<OrderEntity> findAllByOrderStatusInAndStockCodeInAndOrderTimeLessThan(List<OrderStatus> statuses, List<String> stockCodes, Instant before);
+
     /** 같은 사용자 요청이 이미 주문이 됐는지 */
     Optional<OrderEntity> findByUsernameAndClientOrderId(String username, String clientOrderId);
 
