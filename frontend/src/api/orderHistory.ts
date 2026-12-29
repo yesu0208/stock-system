@@ -1,4 +1,4 @@
-import api from '../lib/api'
+import api from './axios'
 import type { HistoryPageResponse, OrderHistoryItem, TradeHistoryItem } from '../types/history'
 
 interface HistoryParams {

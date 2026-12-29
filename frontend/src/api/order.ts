@@ -1,4 +1,4 @@
-import api from '../lib/api'
+import api from './axios'
 import type { OrderResponse, OrderType, LeverageRatio, OrderExecutionType } from '../types/order'
 
 export interface PlaceOrderRequest {
