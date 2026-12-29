@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
 
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.BDDMockito.given;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class SlackNotifierTest {
@@ -41,6 +43,39 @@ class SlackNotifierTest {
         notifier = new SlackNotifier(throttle);
         ReflectionTestUtils.setField(notifier, "restClient", builder.build());
         ReflectionTestUtils.setField(notifier, "webhookUrl", WEBHOOK);
+        // 전송은 전용 스레드에서 → 테스트는 호출 스레드에서 바로 실행해 확인
+        ReflectionTestUtils.setField(notifier, "executor", (java.util.concurrent.Executor) Runnable::run);
+    }
+
+    @Nested
+    @DisplayName("비동기 전송")
+    class Async {
+
+        @Test
+        @DisplayName("Slack 이 오류를 돌려줘도 호출부에 예외를 던지지 않는다")
+        void failureIsSwallowed() {
+            server.expect(requestTo(WEBHOOK)).andRespond(withServerError());
+
+            assertThatNoException()
+                    .isThrownBy(() -> notifier.notifySignUp("user1", "닉네임", Instant.now()));
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("기본 실행기는 호출 스레드가 아닌 전용 스레드에서 보낸다")
+        void sendsOnDedicatedThread() {
+            SlackNotifier real = new SlackNotifier(throttle);
+            RestClient.Builder builder = RestClient.builder();
+            MockRestServiceServer asyncServer = MockRestServiceServer.bindTo(builder).build();
+            ReflectionTestUtils.setField(real, "restClient", builder.build());
+            ReflectionTestUtils.setField(real, "webhookUrl", WEBHOOK);
+            asyncServer.expect(requestTo(WEBHOOK)).andRespond(withSuccess());
+
+            real.notifySignUp("user1", "닉네임", Instant.now());
+
+            asyncServer.verify(java.time.Duration.ofSeconds(5));
+            real.shutdown();
+        }
     }
 
     @Nested
