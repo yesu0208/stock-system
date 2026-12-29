@@ -16,6 +16,7 @@ import java.util.TreeSet;
  *  - 최우선 주문 확인: peek (꺼냈다 넣기 없음)
  *  - 취소: 색인으로 바로 찾아 O(log n)
  *  - 순번 스냅샷: 이미 정렬된 순서로 한 번 훑기 (정렬 없음)
+ *  - 대기 순번: 앞선 가격 레벨의 잔량 합 + 같은 가격에서 앞선 주문의 잔량
  *
  * 매칭(체결 스레드)·등록·취소·순번 계산이 서로 다른 스레드에서 올 수 있어 모든 메서드를 동기화
  * (종목별 객체라 경합이 거의 없고, 종목별 단일 실행기로 처리하더라도 안전망으로 유지)
@@ -84,6 +85,22 @@ public class InMemorySingleStockOrderQueue implements SingleStockOrderQueue {
         return true;
     }
 
+    /**
+     * 부분 체결 후 잔량 갱신 — 자리(가격·시각 순서)는 그대로
+     * 그 사이 취소되어 주문장에 없으면 되살리지 않음 (꺼냈다 다시 넣으면 취소된 주문이 되살아날 수 있음)
+     */
+    @Override
+    public synchronized boolean replaceIfPresent(OrderDto updated) {
+        OrderDto current = index.get(updated.orderId());
+        if (current == null) {
+            return false;
+        }
+        removeFromLevel(current);
+        index.remove(current.orderId());
+        orderEnqueue(updated);
+        return true;
+    }
+
     @Override
     public synchronized List<OrderDto> snapshotRanked(OrderType orderType) {
         List<OrderDto> ranked = new ArrayList<>(index.size());
@@ -91,6 +108,28 @@ public class InMemorySingleStockOrderQueue implements SingleStockOrderQueue {
             ranked.addAll(level.orders);
         }
         return ranked;
+    }
+
+    /**
+     * 이 주문보다 앞선 잔량 합 (앞선 가격 레벨 전체 + 같은 가격에서 먼저 들어온 주문)
+     * 주문장에 없으면 -1
+     */
+    @Override
+    public synchronized long quantityAhead(Long orderId) {
+        OrderDto order = index.get(orderId);
+        if (order == null) {
+            return -1;
+        }
+        TreeMap<Integer, PriceLevel> levels = levels(order.orderType());
+        long ahead = 0;
+        for (PriceLevel better : levels.headMap(order.orderPrice(), false).values()) {
+            ahead += better.remainingSum;
+        }
+        PriceLevel level = levels.get(order.orderPrice());
+        for (OrderDto earlier : level.orders.headSet(order, false)) {
+            ahead += remaining(earlier);
+        }
+        return ahead;
     }
 
     /** 해당 방향 주문 수 */
@@ -101,6 +140,12 @@ public class InMemorySingleStockOrderQueue implements SingleStockOrderQueue {
             size += level.orders.size();
         }
         return size;
+    }
+
+    /** 주문장에 있는 주문 */
+    @Override
+    public synchronized Optional<OrderDto> find(Long orderId) {
+        return Optional.ofNullable(index.get(orderId));
     }
 
     // ---------------------------------------------------------------- 내부
