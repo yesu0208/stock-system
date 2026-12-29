@@ -410,3 +410,8 @@ terraform.rc
 **/uploads/
 
 # End of https://www.toptal.com/developers/gitignore/api/react,node,java,gradle,intellij+all,windows,macos,visualstudiocode
+
+# Lua 스크립트 검증용 Python 테스트(pytest) 캐시
+__pycache__/
+*.py[cod]
+.pytest_cache/

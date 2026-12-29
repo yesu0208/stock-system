@@ -105,6 +105,7 @@ redis:
 server:
   port: 8081
   group: ${SERVER_GROUP:A}
+  forward-headers-strategy: native   # 프록시 뒤 실제 IP (내부망 프록시만 신뢰)
 
 stock-groups:
   groups:

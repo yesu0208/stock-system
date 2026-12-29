@@ -9,6 +9,7 @@ import arile.toy.stocksystem.bffserver.stockinfo.repository.GlobalMarketSnapshot
 import arile.toy.stocksystem.bffserver.stockinfo.repository.MarketMainSnapshotRepository;
 import arile.toy.stocksystem.bffserver.stocktalk.registry.StockTalkSessionRegistry;
 import arile.toy.stocksystem.bffserver.stocktalk.service.StockTalkService;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
@@ -41,6 +42,7 @@ public class UserWebSocketSessionEventListener {
     private final GlobalMarketSnapshotRepository globalMarketSnapshotRepository;
     private final StockTalkSessionRegistry stockTalkSessionRegistry;
     private final StockTalkService stockTalkService;
+    private final WebSocketSessionRegistry webSocketSessionRegistry;
 
     @EventListener
     public void handleConnect(SessionConnectEvent event) {
@@ -56,6 +58,7 @@ public class UserWebSocketSessionEventListener {
         }
 
         subscriptionRegistry.subscribe(sessionId, username);
+        webSocketSessionRegistry.bindUser(sessionId, username);   // 토큰 폐기 때 끊을 수 있게
         log.info("WS connect subscribe username={}, sessionId={}", username, sessionId);
     }
 

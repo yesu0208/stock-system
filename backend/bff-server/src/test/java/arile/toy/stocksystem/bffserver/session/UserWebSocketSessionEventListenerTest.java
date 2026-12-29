@@ -15,6 +15,7 @@ import arile.toy.stocksystem.bffserver.stockinfo.repository.GlobalMarketSnapshot
 import arile.toy.stocksystem.bffserver.stockinfo.repository.MarketMainSnapshotRepository;
 import arile.toy.stocksystem.bffserver.stocktalk.registry.StockTalkSessionRegistry;
 import arile.toy.stocksystem.bffserver.stocktalk.service.StockTalkService;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -66,6 +67,7 @@ class UserWebSocketSessionEventListenerTest {
     private GlobalMarketSnapshotRepository globalMarketSnapshotRepository;
     private StockTalkSessionRegistry stockTalkSessionRegistry;
     private StockTalkService stockTalkService;
+    private WebSocketSessionRegistry webSocketSessionRegistry;
     private UserWebSocketSessionEventListener listener;
 
     @BeforeEach
@@ -78,8 +80,10 @@ class UserWebSocketSessionEventListenerTest {
         stockTalkSessionRegistry = new StockTalkSessionRegistry();
         stockTalkService = mock(StockTalkService.class);
 
+        webSocketSessionRegistry = mock(WebSocketSessionRegistry.class);
         listener = new UserWebSocketSessionEventListener(subscriptionRegistry, messagingTemplate, initialDataService,
-                marketMainSnapshotRepository, globalMarketSnapshotRepository, stockTalkSessionRegistry, stockTalkService);
+                marketMainSnapshotRepository, globalMarketSnapshotRepository, stockTalkSessionRegistry, stockTalkService,
+                webSocketSessionRegistry);
     }
 
     private static Message<byte[]> stompMessage(StompCommand command, String destination, Principal user) {
@@ -112,6 +116,7 @@ class UserWebSocketSessionEventListenerTest {
                     stompMessage(StompCommand.CONNECT, null, USER1), USER1));
 
             verify(subscriptionRegistry).subscribe(SESSION_ID, "user1");
+            verify(webSocketSessionRegistry).bindUser(SESSION_ID, "user1");
         }
 
         @Test

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import ModalV2 from "../../components/ModalV2";
 import { changePassword } from "../../api/userProfile";
+import { refreshAccessToken } from "../../api/auth";
 import { useMsg } from "../context/MsgContext";
 import { FiEye, FiEyeOff, FiCheck, FiX } from "react-icons/fi";
 import "./PasswordModifyModal.css";
@@ -108,6 +109,14 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
                 changePassword({ currentPassword, newPassword }),
                 new Promise((resolve) => setTimeout(resolve, MIN_LOADING_MS)),
             ]);
+
+            // 서버가 이전 토큰(다른 기기 포함)을 모두 폐기하고 이 브라우저에만 새 리프레시 쿠키를 줬으므로
+            // 새 액세스 토큰을 받아 로그인 상태 유지 (실패하면 다음 요청 때 재로그인 안내)
+            try {
+                await refreshAccessToken();
+            } catch (refreshError) {
+                console.warn("비밀번호 변경 후 토큰 재발급 실패:", refreshError);
+            }
 
             setState("success");
             success("비밀번호가 변경되었습니다.");

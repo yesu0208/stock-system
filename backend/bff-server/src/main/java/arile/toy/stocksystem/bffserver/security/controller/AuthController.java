@@ -1,9 +1,9 @@
 package arile.toy.stocksystem.bffserver.security.controller;
 
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,6 +23,7 @@ public class AuthController {
     private final JwtService jwtService;
     private final UserService userService;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final RefreshTokenCookieWriter refreshTokenCookieWriter;
 
     @PostMapping("/refresh")
     public ResponseEntity<?> refreshToken(
@@ -37,11 +38,11 @@ public class AuthController {
             String username = jwtService.getUsernameFromRefreshToken(refreshToken);
             String jti = jwtService.getJtiFromRefreshToken(refreshToken);
 
-            if (!refreshTokenRepository.exists(jti)) {
+            // 꺼내면서 삭제(원자적) — 같은 토큰으로 동시에 두 번 재발급되지 않게, 주인도 확인
+            String owner = refreshTokenRepository.consume(jti);
+            if (owner == null || !owner.equals(username)) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
             }
-
-            refreshTokenRepository.delete(jti);
 
             var userDetails = userService.loadUserByUsername(username);
 
@@ -56,12 +57,8 @@ public class AuthController {
                     jwtService.getRefreshValidity()
             );
 
-            Cookie refreshCookie = new Cookie("refreshToken", newRefreshToken);
-            refreshCookie.setHttpOnly(true);
-            refreshCookie.setSecure(false);
-            refreshCookie.setPath("/");
-            refreshCookie.setMaxAge((int) jwtService.getRefreshValidity() / 1000);
-            response.addCookie(refreshCookie);
+            // Secure·SameSite·Path 를 한곳에서
+            refreshTokenCookieWriter.write(response, newRefreshToken, jwtService.getRefreshValidity());
 
             return ResponseEntity.ok(Map.of("accessToken", newAccessToken));
 

@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.bffserver.stomp.config;
 
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.DisplayName;
@@ -19,6 +20,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.time.Instant;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
@@ -30,6 +33,9 @@ class StompJwtChannelInterceptorTest {
 
     @Mock private JwtService jwtService;
     @Mock private UserService userService;
+    @Mock private TokenRevocationService tokenRevocationService;
+
+    private static final Instant ISSUED = Instant.parse("2026-12-24T01:00:00Z");
 
     @InjectMocks
     private StompJwtChannelInterceptor interceptor;
@@ -83,7 +89,8 @@ class StompJwtChannelInterceptorTest {
     @Test
     @DisplayName("CONNECT에 유효한 토큰이 있으면 세션 사용자로 인증 정보를 설정한다")
     void connectWithValidToken_setsUser() {
-        given(jwtService.getUsernameFromAccessToken("valid-token")).willReturn("user1");
+        given(jwtService.parseAccessToken("valid-token"))
+                .willReturn(new JwtService.AccessTokenClaims("user1", "ROLE_USER", ISSUED));
         given(userService.loadUserByUsername("user1")).willReturn(user);
 
         Message<?> result = interceptor.preSend(message(StompCommand.CONNECT, "Bearer valid-token"), channel);
@@ -98,11 +105,25 @@ class StompJwtChannelInterceptorTest {
     @Test
     @DisplayName("CONNECT의 토큰이 만료되었으면 연결을 거부한다")
     void connectWithExpiredToken_rejects() {
-        given(jwtService.getUsernameFromAccessToken("expired-token")).willReturn(null);
+        given(jwtService.parseAccessToken("expired-token")).willReturn(null);
 
         assertThatThrownBy(() -> interceptor.preSend(message(StompCommand.CONNECT, "Bearer expired-token"), channel))
                 .isInstanceOf(JwtException.class)
                 .hasMessage("Authorization failed: JWT is expired.");
+
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("비밀번호 변경 등으로 폐기된 토큰이면 연결을 거부한다")
+    void connectWithRevokedToken_rejects() {
+        given(jwtService.parseAccessToken("old-token"))
+                .willReturn(new JwtService.AccessTokenClaims("user1", "ROLE_USER", ISSUED));
+        given(tokenRevocationService.isRevoked("user1", ISSUED)).willReturn(true);
+
+        assertThatThrownBy(() -> interceptor.preSend(message(StompCommand.CONNECT, "Bearer old-token"), channel))
+                .isInstanceOf(JwtException.class)
+                .hasMessage("Authorization failed: JWT is revoked.");
 
         verifyNoInteractions(userService);
     }

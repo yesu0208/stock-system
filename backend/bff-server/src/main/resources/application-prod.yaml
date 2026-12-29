@@ -12,7 +12,13 @@ spring:
     locations: classpath:db/migration
     table: flyway_schema_history_bff
 
+# 운영에서는 debug 로그를 끄고 info 이상만 남긴다 (장중 시세 로그로 디스크가 차지 않게)
 logging:
   level:
     arile.toy.stocksystem: info
     org.springframework.web.service: info
+
+# 운영은 https → 리프레시 토큰 쿠키 Secure
+auth:
+  cookie:
+    secure: true

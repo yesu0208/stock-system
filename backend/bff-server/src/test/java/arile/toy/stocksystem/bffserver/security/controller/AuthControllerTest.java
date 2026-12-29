@@ -1,7 +1,9 @@
 package arile.toy.stocksystem.bffserver.security.controller;
 
+import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
@@ -15,12 +17,16 @@ import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -31,11 +37,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class})
+@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class, RefreshTokenCookieWriter.class})   // 실제 쿠키 생성기
 @ActiveProfiles("test")
 class AuthControllerTest {
 
@@ -62,7 +69,7 @@ class AuthControllerTest {
     @DisplayName("리프레시 토큰을 폐기하고 새 액세스·리프레시 토큰을 발급해, 리프레시 토큰은 HttpOnly 쿠키로 내려준다")
     void refresh_rotatesTokens() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(true);
+        given(refreshTokenRepository.consume("jti-old")).willReturn("user1");   // 꺼내면서 삭제
         given(userService.loadUserByUsername("user1")).willReturn(user);
         given(jwtService.generateAccessToken(user)).willReturn("new-access");
         given(jwtService.generateRefreshToken(user)).willReturn("new-refresh");
@@ -74,12 +81,17 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.accessToken").value("new-access"))
                 .andExpect(cookie().value("refreshToken", "new-refresh"))
                 .andExpect(cookie().httpOnly("refreshToken", true))
-                .andExpect(cookie().path("refreshToken", "/"))
-                .andExpect(cookie().maxAge("refreshToken", 7 * 24 * 60 * 60));
+                .andExpect(cookie().path("refreshToken", "/api/v1"))   // 재발급·로그아웃 경로에만
+                .andExpect(cookie().maxAge("refreshToken", 7 * 24 * 60 * 60))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(allOf(
+                        containsString("refreshToken=new-refresh"), containsString("SameSite=Strict")))))
+                // 이전 버전의 Path=/ 쿠키는 지움
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(allOf(
+                        containsString("refreshToken=;"), containsString("Path=/;"), containsString("Max-Age=0")))));
 
-        // 기존 토큰을 먼저 폐기한 뒤 새 토큰을 저장한다 (재사용 방지)
+        // 기존 토큰을 먼저 꺼내 폐기한 뒤 새 토큰을 저장한다 (재사용 방지)
         InOrder inOrder = inOrder(refreshTokenRepository);
-        inOrder.verify(refreshTokenRepository).delete("jti-old");
+        inOrder.verify(refreshTokenRepository).consume("jti-old");
         inOrder.verify(refreshTokenRepository).save("jti-new", "user1", REFRESH_VALIDITY);
     }
 
@@ -96,12 +108,24 @@ class AuthControllerTest {
     @DisplayName("이미 폐기되었거나 로그아웃된 리프레시 토큰이면 401을 반환하고 새 토큰을 발급하지 않는다")
     void refresh_revokedToken_401() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(false);
+        given(refreshTokenRepository.consume("jti-old")).willReturn(null);
 
         mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
                 .andExpect(status().isUnauthorized());
 
-        verify(refreshTokenRepository, never()).delete(anyString());
+        verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("저장된 주인과 토큰의 사용자가 다르면 401을 반환한다")
+    void refresh_ownerMismatch_401() throws Exception {
+        givenValidOldToken();
+        given(refreshTokenRepository.consume("jti-old")).willReturn("someone-else");
+
+        mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
+                .andExpect(status().isUnauthorized());
+
         verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
         verifyNoInteractions(userService);
     }
@@ -122,14 +146,14 @@ class AuthControllerTest {
     @DisplayName("탈퇴한 사용자면 401을 반환한다 (기존 토큰은 이미 폐기됨)")
     void refresh_userNotFound_401() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(true);
+        given(refreshTokenRepository.consume("jti-old")).willReturn("user1");
         given(userService.loadUserByUsername("user1"))
-                .willThrow(new arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException());
+                .willThrow(new UserNotFoundException());
 
         mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
                 .andExpect(status().isUnauthorized());
 
-        verify(refreshTokenRepository).delete("jti-old");
+        verify(refreshTokenRepository).consume("jti-old");
         verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
     }
 }

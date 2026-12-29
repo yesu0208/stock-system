@@ -109,7 +109,12 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
             await new Promise((resolve) => setTimeout(resolve, MIN_LOADING_MS))
 
             setPasswordInvalid(true)
-            setError('아이디 또는 비밀번호가 올바르지 않습니다.')
+            // 로그인 5회 실패 잠금·속도 제한(429)은 서버 안내 문구를 그대로 보여 줌
+            const status = (err as { response?: { status?: number; data?: { message?: string } } })?.response?.status
+            const serverMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+            setError(status === 429
+                ? (serverMessage ?? '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.')
+                : '아이디 또는 비밀번호가 올바르지 않습니다.')
             setState('failure')
 
             window.setTimeout(() => {

@@ -5,9 +5,12 @@ import arile.toy.stocksystem.bffserver.exception.user.NicknameAlreadyExistsExcep
 import arile.toy.stocksystem.bffserver.exception.user.PasswordMismatchException;
 import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.UserNotFoundException;
+import arile.toy.stocksystem.bffserver.security.cookie.RefreshTokenCookieWriter;
 import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepository;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationBroadcaster;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
@@ -15,7 +18,6 @@ import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxEntity;
 import arile.toy.stocksystem.bffserver.user.outbox.UserEventOutboxRepository;
 import arile.toy.stocksystem.bffserver.user.repository.UserRepository;
 import arile.toy.stocksystem.bffserver.user.storage.ProfileImageStorage;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +44,9 @@ public class UserService implements UserDetailsService {
     private final ProfileImageStorage profileImageStorage;
     private final SlackNotifier slackNotifier;
     private final TokenRevocationService tokenRevocationService;
+    private final LoginAttemptService loginAttemptService;   // 로그인 실패 잠금
+    private final RefreshTokenCookieWriter refreshTokenCookieWriter;
+    private final WebSocketSessionRevocationBroadcaster sessionRevocationBroadcaster;   // 토큰 폐기 시 모든 인스턴스의 연결 끊기
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UserNotFoundException {
@@ -85,28 +90,41 @@ public class UserService implements UserDetailsService {
     }
 
     public UserAuthenticationResponse authenticate(UserLoginRequest userLoginRequest, HttpServletResponse response) {
-        var userEntity = getUserEntityByUsername(userLoginRequest.username());
+        String username = userLoginRequest.username();
 
-        if (!bCryptPasswordEncoder.matches(userLoginRequest.password(), userEntity.getPassword())) {
+        // 5번 실패하면 10분 잠금 (비밀번호 확인 전에 검사 → 잠긴 동안은 맞는 비밀번호도 거절)
+        loginAttemptService.checkNotLocked(username);
+
+        var userEntity = userRepository.findByUsername(username).orElse(null);
+        if (userEntity == null
+                || !bCryptPasswordEncoder.matches(userLoginRequest.password(), userEntity.getPassword())) {
+            loginAttemptService.recordFailure(username);   // 없는 아이디도 같은 응답·같은 기록
             throw new UserNotFoundException();
         }
+        loginAttemptService.reset(username);
 
         var accessToken = jwtService.generateAccessToken(userEntity);
-        var refreshToken = jwtService.generateRefreshToken(userEntity);
-
-        String jti = jwtService.getJtiFromRefreshToken(refreshToken);
-
-        refreshTokenRepository.save(jti, userEntity.getUsername(),
-                jwtService.getRefreshValidity());
-
-        Cookie refreshCookie = new Cookie("refreshToken", refreshToken);
-        refreshCookie.setHttpOnly(true);
-        refreshCookie.setSecure(false);
-        refreshCookie.setPath("/");
-        refreshCookie.setMaxAge((int) jwtService.getRefreshValidity()/1000);
-        response.addCookie(refreshCookie);
+        issueRefreshToken(userEntity, response);
 
         return new UserAuthenticationResponse(accessToken);
+    }
+
+    /**
+     * 비밀번호 변경 직후 이 브라우저에 새 리프레시 토큰 발급 (다른 기기의 토큰은 이미 폐기됨)
+     * 프론트는 이어서 /auth/refresh 로 새 액세스 토큰을 받아 로그인 상태를 유지
+     */
+    public void reissueRefreshToken(String username, HttpServletResponse response) {
+        issueRefreshToken(getUserEntityByUsername(username), response);
+    }
+
+    private void issueRefreshToken(UserDetails user, HttpServletResponse response) {
+        var refreshToken = jwtService.generateRefreshToken(user);
+        String jti = jwtService.getJtiFromRefreshToken(refreshToken);
+
+        refreshTokenRepository.save(jti, user.getUsername(), jwtService.getRefreshValidity());
+
+        // Secure·SameSite·Path 는 RefreshTokenCookieWriter 한곳에서
+        refreshTokenCookieWriter.write(response, refreshToken, jwtService.getRefreshValidity());
     }
 
     @Transactional
@@ -119,8 +137,14 @@ public class UserService implements UserDetailsService {
 
         userEntity.changePassword(bCryptPasswordEncoder.encode(request.newPassword()));
 
-        // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게
-        tokenRevocationService.revokeTokensIssuedBefore(username, Instant.now());
+        // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게 (커밋 후)
+        //  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 모든 인스턴스에서 끊음(재연결 때 다시 확인)
+        Instant revokedAt = Instant.now();
+        AfterCommit.run("revoke tokens " + username, () -> {
+            tokenRevocationService.revokeTokensIssuedBefore(username, revokedAt);
+            refreshTokenRepository.deleteAllByUsername(username);
+            sessionRevocationBroadcaster.broadcast(username);
+        });
 
         return UserDto.fromEntity(userEntity);
     }

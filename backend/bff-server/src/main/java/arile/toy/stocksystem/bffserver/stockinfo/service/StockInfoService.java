@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -38,11 +39,13 @@ public class StockInfoService {
     private final ObjectMapper objectMapper;
 
     public StockInfo getStockInfo(String code) {
+        validateCode(code);
         return cached(KEY_PREFIX + code.trim(), new TypeReference<StockInfo>() {},
                 () -> naverStockCrawlerClient.getStockInfo(code));
     }
 
     public TradePageResponse getForeignInstitutionTrades(String code, int page) {
+        validateCode(code);
         validatePage(page);
         return cached(FOREIGN_TRADE_KEY_PREFIX + code.trim() + ":" + page, new TypeReference<TradePageResponse>() {},
                 () -> naverStockCrawlerClient.getForeignInstitutionTrades(code, page));
@@ -59,6 +62,10 @@ public class StockInfoService {
     }
 
     public UpjongStockResponse getUpjongStocks(String upjongNo) {
+        // 업종 번호는 숫자만 (캐시 키·네이버 요청 경로에 그대로 들어감)
+        if (upjongNo == null || !upjongNo.trim().matches("\\d{1,5}")) {
+            throw new ClientErrorException(HttpStatus.BAD_REQUEST, "업종 번호는 숫자여야 합니다.");
+        }
         return cached(UPJONG_STOCK_KEY_PREFIX + upjongNo.trim(), new TypeReference<UpjongStockResponse>() {},
                 () -> new UpjongStockResponse(
                         resolveUpjongName(upjongNo),
@@ -66,6 +73,7 @@ public class StockInfoService {
     }
 
     public StockDetailExtraResponse getStockDetailExtra(String code) {
+        validateCode(code);
         return cached(DETAIL_EXTRA_KEY_PREFIX + code.trim(), new TypeReference<StockDetailExtraResponse>() {},
                 () -> naverStockCrawlerClient.getStockDetailExtra(code));
     }
@@ -99,10 +107,22 @@ public class StockInfoService {
         }
     }
 
-    /** 네이버 페이지 번호는 1부터 시작 (0 이하는 네이버에 음수 시작 위치로 전달되어 실패함) */
+    /**
+     * 네이버 페이지 번호는 1부터 시작 (0 이하는 네이버에 음수 시작 위치로 전달되어 실패함)
+     * 상한은 두지 않음: 마지막 페이지는 네이버 응답의 hasNext 로 화면이 알게 되고, 캐시는 60초 뒤 사라짐
+     */
     private void validatePage(int page) {
         if (page < 1) {
             throw new ClientErrorException(HttpStatus.BAD_REQUEST, "page는 1 이상이어야 합니다.");
+        }
+    }
+
+    /** 종목 코드는 6자리 숫자만 (캐시 키·네이버 요청 경로에 그대로 들어감) */
+    private static final Pattern STOCK_CODE = Pattern.compile("^\\d{6}$");
+
+    private void validateCode(String code) {
+        if (code == null || !STOCK_CODE.matcher(code.trim()).matches()) {
+            throw new ClientErrorException(HttpStatus.BAD_REQUEST, "종목 코드는 6자리 숫자여야 합니다.");
         }
     }
 

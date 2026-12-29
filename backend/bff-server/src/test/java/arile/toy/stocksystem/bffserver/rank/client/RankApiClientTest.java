@@ -93,4 +93,28 @@ class RankApiClientTest {
 
         assertThat(client.getRankHistory("user1", 0, 20)).isNull();
     }
+
+    @Test
+    @DisplayName("전체 랭크를 한 번에 받아 사용자명으로 찾을 수 있게 돌려준다")
+    void getAllRanks() {
+        server.expect(requestTo(BASE_URL + "/internal/ranks"))
+                .andRespond(withSuccess("""
+                        [{"username": "user1", "tier": "GOLD"}, {"username": "user2", "tier": "SILVER"}]
+                        """, MediaType.APPLICATION_JSON));
+
+        var ranks = client.getAllRanks();
+
+        assertThat(ranks).containsOnlyKeys("user1", "user2");
+        assertThat(ranks.get("user1").tier()).isEqualTo("GOLD");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("전체 랭크 조회가 실패하면 빈 맵 (목록은 랭크 없이 표시)")
+    void getAllRanks_failure() {
+        server.expect(requestTo(BASE_URL + "/internal/ranks")).andRespond(withServerError());
+
+        assertThat(client.getAllRanks()).isEmpty();
+        server.verify();
+    }
 }
