@@ -50,7 +50,7 @@ class TrailingStopQueueWarmupRunnerTest {
         trailed.setCurrentTriggerPrice(69_800);
         TrailingStopEntity notTrailed = entity(2L);
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
-        given(trailingStopService.findAllUntriggeredTrailingStops(List.of("005930")))
+        given(trailingStopService.findAllUntriggeredTrailingStopsSince(eq(List.of("005930")), any(java.time.Instant.class)))
                 .willReturn(List.of(trailed, notTrailed));
 
         sut.warmUp();
@@ -69,7 +69,7 @@ class TrailingStopQueueWarmupRunnerTest {
     @Test
     void givenNone_whenWarmingUp_thenRegistersNothing() {
         given(externalStockProperties.getOpen()).willReturn(List.of("005930"));
-        given(trailingStopService.findAllUntriggeredTrailingStops(List.of("005930"))).willReturn(List.of());
+        given(trailingStopService.findAllUntriggeredTrailingStopsSince(eq(List.of("005930")), any(java.time.Instant.class))).willReturn(List.of());
 
         sut.warmUp();
 

@@ -15,6 +15,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import arile.toy.stocksystem.stockserver.common.time.MarketDay;
 
 @Component
 @RequiredArgsConstructor
@@ -34,7 +35,8 @@ public class OtocoQueueWarmupRunner {
             return;
         }
 
-        List<OtocoEntity> unfinished = otocoRepository.findAllUnfinished(myStockCodes);
+        // 오늘 접수분만
+        List<OtocoEntity> unfinished = otocoRepository.findAllUnfinishedSince(myStockCodes, MarketDay.startOfToday());
 
         int entryCount = 0;
         int exitCount = 0;

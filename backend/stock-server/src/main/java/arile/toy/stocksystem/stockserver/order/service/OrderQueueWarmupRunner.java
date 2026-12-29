@@ -13,6 +13,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import arile.toy.stocksystem.stockserver.common.time.MarketDay;
 
 @Component
 @RequiredArgsConstructor
@@ -31,7 +32,8 @@ public class OrderQueueWarmupRunner {
             return;
         }
 
-        List<OrderEntity> unfilledOrders = orderRepository.findAllUnfilled(myStockCodes);
+        // 오늘 접수분만 (전날 남은 주문은 장 전 정리(PreOpenCleanupJob)가 취소)
+        List<OrderEntity> unfilledOrders = orderRepository.findAllUnfilledSince(myStockCodes, MarketDay.startOfToday());
 
         for (OrderEntity order : unfilledOrders) {
             orderQueueRegistry.orderEnqueue(OrderDto.fromEntity(order));
