@@ -10,6 +10,7 @@ import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepositor
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
 import arile.toy.stocksystem.bffserver.user.dto.ChangeNicknameRequest;
 import arile.toy.stocksystem.bffserver.user.dto.ChangePasswordRequest;
 import arile.toy.stocksystem.bffserver.user.dto.Role;
@@ -71,6 +72,7 @@ class UserServiceTest {
     @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
     @Mock private TokenRevocationService tokenRevocationService;
     @Mock private LoginAttemptService loginAttemptService;
+    @Mock private WebSocketSessionRegistry webSocketSessionRegistry;
     @Spy
     private RefreshTokenCookieWriter refreshTokenCookieWriter =
             new RefreshTokenCookieWriter(false, "Strict");
@@ -333,8 +335,25 @@ class UserServiceTest {
             userService.changePassword(USERNAME, new ChangePasswordRequest("old-pw", "new-pw1!"));
 
             assertThat(entity.getPassword()).isEqualTo("encoded-new");
-            // 이전에 발급된 토큰(다른 기기 포함)을 무효화
+            // 이전에 발급된 토큰(다른 기기 포함)을 무효화: 액세스 토큰·리프레시 토큰·열린 WebSocket
             verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
+            verify(refreshTokenRepository).deleteAllByUsername(USERNAME);
+            verify(webSocketSessionRegistry).closeSessions(USERNAME);
+        }
+
+        @Test
+        @DisplayName("reissueRefreshToken: 이 브라우저에 새 리프레시 토큰을 저장하고 쿠키로 내려준다")
+        void reissueRefreshToken() {
+            UserEntity entity = givenUser();
+            given(jwtService.generateRefreshToken(entity)).willReturn("refresh-2");
+            given(jwtService.getJtiFromRefreshToken("refresh-2")).willReturn("jti-2");
+            given(jwtService.getRefreshValidity()).willReturn(REFRESH_VALIDITY);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            userService.reissueRefreshToken(USERNAME, response);
+
+            verify(refreshTokenRepository).save("jti-2", USERNAME, REFRESH_VALIDITY);
+            assertThat(response.getCookie("refreshToken").getValue()).isEqualTo("refresh-2");
         }
 
         @Test
@@ -347,7 +366,7 @@ class UserServiceTest {
                     .isInstanceOf(PasswordMismatchException.class);
 
             assertThat(entity.getPassword()).isEqualTo("encoded-pw");
-            verifyNoInteractions(tokenRevocationService);
+            verifyNoInteractions(tokenRevocationService, webSocketSessionRegistry);
         }
 
         @Test

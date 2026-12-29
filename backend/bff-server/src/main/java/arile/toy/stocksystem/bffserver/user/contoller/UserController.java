@@ -129,13 +129,16 @@ public class UserController {
     @PatchMapping("/password")
     public ResponseEntity<UserDto> changePassword(
             @Valid @RequestBody ChangePasswordRequest changePasswordRequest,
-            @AuthenticationPrincipal UserDetails user
+            @AuthenticationPrincipal UserDetails user,
+            HttpServletResponse response
     ) {
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         UserDto userDto = userService.changePassword(user.getUsername(), changePasswordRequest);
+        // 다른 기기의 토큰은 모두 폐기됨 → 이 브라우저만 새 리프레시 토큰으로 로그인 유지
+        userService.reissueRefreshToken(user.getUsername(), response);
         return ResponseEntity.ok(userDto);
     }
 

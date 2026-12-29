@@ -10,6 +10,7 @@ import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepositor
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
@@ -45,6 +46,7 @@ public class UserService implements UserDetailsService {
     private final TokenRevocationService tokenRevocationService;
     private final LoginAttemptService loginAttemptService;   // 로그인 실패 잠금
     private final RefreshTokenCookieWriter refreshTokenCookieWriter;
+    private final WebSocketSessionRegistry webSocketSessionRegistry;   // 토큰 폐기 시 연결 끊기
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UserNotFoundException {
@@ -107,6 +109,14 @@ public class UserService implements UserDetailsService {
         return new UserAuthenticationResponse(accessToken);
     }
 
+    /**
+     * 비밀번호 변경 직후 이 브라우저에 새 리프레시 토큰 발급 (다른 기기의 토큰은 이미 폐기됨)
+     * 프론트는 이어서 /auth/refresh 로 새 액세스 토큰을 받아 로그인 상태를 유지
+     */
+    public void reissueRefreshToken(String username, HttpServletResponse response) {
+        issueRefreshToken(getUserEntityByUsername(username), response);
+    }
+
     private void issueRefreshToken(UserDetails user, HttpServletResponse response) {
         var refreshToken = jwtService.generateRefreshToken(user);
         String jti = jwtService.getJtiFromRefreshToken(refreshToken);
@@ -127,8 +137,14 @@ public class UserService implements UserDetailsService {
 
         userEntity.changePassword(bCryptPasswordEncoder.encode(request.newPassword()));
 
-        // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게
-        tokenRevocationService.revokeTokensIssuedBefore(username, Instant.now());
+        // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게 (커밋 후)
+        //  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 끊음(재연결 때 다시 확인)
+        Instant revokedAt = Instant.now();
+        AfterCommit.run("revoke tokens " + username, () -> {
+            tokenRevocationService.revokeTokensIssuedBefore(username, revokedAt);
+            refreshTokenRepository.deleteAllByUsername(username);
+            webSocketSessionRegistry.closeSessions(username);
+        });
 
         return UserDto.fromEntity(userEntity);
     }

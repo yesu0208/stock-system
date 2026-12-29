@@ -291,6 +291,9 @@ class UserControllerTest {
                                     """))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.username").value("user1"));
+
+            // 다른 기기 토큰은 폐기되고, 이 브라우저에만 새 리프레시 토큰을 발급
+            verify(userService).reissueRefreshToken(eq("user1"), any());
         }
 
         @Test
@@ -339,7 +342,7 @@ class UserControllerTest {
 
             assertThat(controller.getUser(null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
             assertThat(controller.getRankHistory(null, null, 1, 20).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-            assertThat(controller.changePassword(new ChangePasswordRequest("password1!", "newpass1!!"), null)
+            assertThat(controller.changePassword(new ChangePasswordRequest("password1!", "newpass1!!"), null, null)
                     .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
             assertThat(controller.changeNickname(new ChangeNicknameRequest("새닉네임"), null)
                     .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
