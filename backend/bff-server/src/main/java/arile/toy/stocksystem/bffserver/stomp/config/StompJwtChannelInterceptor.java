@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.bffserver.stomp.config;
 
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
+import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
 
     private final JwtService jwtService;
     private final UserService userService;
+    private final TokenRevocationService tokenRevocationService;   // 폐기된 토큰으로 재연결 차단
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -34,10 +36,16 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
             }
 
             String accessToken = authHeader.substring(7);
-            String username = jwtService.getUsernameFromAccessToken(accessToken);
+            JwtService.AccessTokenClaims claims = jwtService.parseAccessToken(accessToken);
+            String username = claims == null ? null : claims.username();
 
             if (username == null) {
                 throw new JwtException("Authorization failed: JWT is expired.");
+            }
+
+            // 비밀번호 변경 등으로 폐기된 토큰이면 거절 → 클라이언트가 재발급(실패 시 로그아웃)
+            if (tokenRevocationService.isRevoked(username, claims.issuedAt())) {
+                throw new JwtException("Authorization failed: JWT is revoked.");
             }
 
             var userDetails = userService.loadUserByUsername(username);
