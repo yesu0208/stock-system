@@ -3,8 +3,9 @@ package arile.toy.stocksystem.stockserver.useraccount.client;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandOutboxEntity;
 import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -18,7 +19,6 @@ import java.util.UUID;
 import java.time.Instant;
 
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class AccountApiClient {
 
@@ -35,7 +35,23 @@ public class AccountApiClient {
     private static final long RETRY_BACKOFF_MILLIS = 200L;
 
     private final RestClient restClient;
+    private final RestClient settlementRestClient;   // 정산 전용 (읽기 타임아웃 3분)
     private final AccountCommandRecorder accountCommandRecorder;   // 결과를 모르는 예약 → 무효화 명령
+
+    // 정산 전용 클라이언트를 이름(@Qualifier)으로 받기 위해 생성자를 직접 둠
+    @Autowired
+    public AccountApiClient(RestClient restClient,
+                            @Qualifier("settlementRestClient") RestClient settlementRestClient,
+                            AccountCommandRecorder accountCommandRecorder) {
+        this.restClient = restClient;
+        this.settlementRestClient = settlementRestClient;
+        this.accountCommandRecorder = accountCommandRecorder;
+    }
+
+    /** 테스트용: 정산도 같은 클라이언트로 보냄 */
+    AccountApiClient(RestClient restClient, AccountCommandRecorder accountCommandRecorder) {
+        this(restClient, restClient, accountCommandRecorder);
+    }
 
     @Value("${account-api.base-url}")
     private String baseUrl;
@@ -135,7 +151,7 @@ public class AccountApiClient {
 
     public void settle(Set<String> usernames) {
         try {
-            restClient.post()
+            settlementRestClient.post()
                     .uri(baseUrl + "/internal/accounts/settle")
                     .body(Map.of("usernames", usernames))
                     .retrieve()
@@ -147,7 +163,7 @@ public class AccountApiClient {
 
     public void settleAll() {
         try {
-            restClient.post()
+            settlementRestClient.post()
                     .uri(baseUrl + "/internal/accounts/settle-all")
                     .retrieve()
                     .toBodilessEntity();
