@@ -16,11 +16,12 @@ public record UserSignUpRequest(
         @Pattern(regexp = "^[a-z0-9가-힣]+$", message = "닉네임은 영어 소문자, 한글, 숫자만 가능")
         String nickname,
 
+        // 최대 64자·ASCII 만 (BCrypt 는 72바이트를 넘으면 encode 가 예외를 던져 500 이 됨)
         @NotEmpty
-        @Size(min = 8, message = "비밀번호는 최소 8자 이상이어야 합니다")
+        @Size(min = 8, max = 64, message = "비밀번호는 8~64자여야 합니다")
         @Pattern(
-                regexp = "^(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%^&*]).+$",
-                message = "비밀번호는 소문자, 숫자, 특수문자(!@#$%^&*)를 모두 포함해야 합니다"
+                regexp = "^(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%^&*])[\\x21-\\x7E]+$",
+                message = "비밀번호는 소문자, 숫자, 특수문자(!@#$%^&*)를 모두 포함한 영문·숫자·기호(공백·한글 제외)여야 합니다"
         )
         String password
 ) {
