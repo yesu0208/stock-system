@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Client, IMessage, StompSubscription } from '@stomp/stompjs'
-import { getStockClient, reconnectStomp } from '../../api/stompClient'
+import { getStockClient, reconnectStomp, updateStompToken } from '../../api/stompClient'
 import { tokenStorage } from '../../utils/token'
 import type { TradePriceTickMessage } from '../../types/tradePriceTickMessage'
 import type { BidAskPriceTickMessage } from '../../types/bidAskPriceTickMessage'
@@ -26,6 +26,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const subscriptionsRef = useRef<Map<string, StompSubscription>>(new Map())
     /** 지금 쓰는 클라이언트 — 로그아웃으로 바뀐 이전 클라이언트의 늦은 이벤트는 무시 */
     const activeClientRef = useRef<Client | null>(null)
+    /** 토큰 유무 (로그인·로그아웃 때만 재연결) */
+    const hadTokenRef = useRef<boolean>(!!tokenStorage.get())
 
     const ensureSubscribed = useCallback((destination: string) => {
         const client = getStockClient()
@@ -72,9 +74,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
         // 로그인/로그아웃으로 토큰이 바뀌면 연결 상태를 갱신
         const unsubscribeToken = tokenStorage.subscribe((token) => {
+            const hasToken = !!token
+
+            // 토큰 재발급(로그인 상태 그대로)은 재연결하지 않고 다음 재연결 때 쓸 헤더만 바꿈
+            // (재발급(약 15분)마다 재연결하면 그 사이 시세·알림을 놓침)
+            if (hasToken === hadTokenRef.current) {
+                updateStompToken()
+                return
+            }
+            hadTokenRef.current = hasToken
             setConnected(false)
 
-            if (token) {
+            if (hasToken) {
                 // 로그인: 기존(익명) 연결에 인증 헤더를 새로 실어 재연결
                 reconnectStomp()
                 return

@@ -41,11 +41,11 @@ function createClient(endpoint: string, debugLabel: string): Client {
 
 function updateConnectHeaders(client: Client) {
     const token = tokenStorage.get()
-    if (!token) return
 
-    client.connectHeaders = {
-        Authorization: `Bearer ${token}`,
-    }
+    // 토큰이 없으면(로그아웃) 인증 헤더를 지움 (남겨 두면 다음 재연결 때 만료된 토큰으로 CONNECT 함)
+    client.connectHeaders = token
+        ? { Authorization: `Bearer ${token}` }
+        : {}
 }
 
 async function reconnectClient(client: Client | null) {
@@ -77,7 +77,14 @@ export function getOrderClient(): Client {
     return orderClient
 }
 
-// 🔥 토큰 refresh 후 호출할 함수
+// 토큰 재발급 뒤: 연결은 그대로 두고, 다음 (재)연결 때 쓸 인증 헤더만 갱신
+// (CONNECT 때만 토큰을 확인하므로 열린 연결은 계속 쓸 수 있음)
+export function updateStompToken() {
+    if (stockClient) updateConnectHeaders(stockClient)
+    if (orderClient) updateConnectHeaders(orderClient)
+}
+
+// 로그인(익명 → 인증) 때 호출: 새 토큰으로 다시 연결
 export async function reconnectStomp() {
     await reconnectClient(stockClient)
     await reconnectClient(orderClient)
