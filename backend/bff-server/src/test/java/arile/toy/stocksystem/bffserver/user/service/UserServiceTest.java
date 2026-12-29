@@ -10,7 +10,7 @@ import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepositor
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
-import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRegistry;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationBroadcaster;
 import arile.toy.stocksystem.bffserver.user.dto.ChangeNicknameRequest;
 import arile.toy.stocksystem.bffserver.user.dto.ChangePasswordRequest;
 import arile.toy.stocksystem.bffserver.user.dto.Role;
@@ -72,7 +72,7 @@ class UserServiceTest {
     @Mock private UserEventOutboxRepository userEventOutboxRepository;   // 회원가입 이벤트 outbox
     @Mock private TokenRevocationService tokenRevocationService;
     @Mock private LoginAttemptService loginAttemptService;
-    @Mock private WebSocketSessionRegistry webSocketSessionRegistry;
+    @Mock private WebSocketSessionRevocationBroadcaster sessionRevocationBroadcaster;
     @Spy
     private RefreshTokenCookieWriter refreshTokenCookieWriter =
             new RefreshTokenCookieWriter(false, "Strict");
@@ -338,7 +338,7 @@ class UserServiceTest {
             // 이전에 발급된 토큰(다른 기기 포함)을 무효화: 액세스 토큰·리프레시 토큰·열린 WebSocket
             verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
             verify(refreshTokenRepository).deleteAllByUsername(USERNAME);
-            verify(webSocketSessionRegistry).closeSessions(USERNAME);
+            verify(sessionRevocationBroadcaster).broadcast(USERNAME);
         }
 
         @Test
@@ -366,7 +366,7 @@ class UserServiceTest {
                     .isInstanceOf(PasswordMismatchException.class);
 
             assertThat(entity.getPassword()).isEqualTo("encoded-pw");
-            verifyNoInteractions(tokenRevocationService, webSocketSessionRegistry);
+            verifyNoInteractions(tokenRevocationService, sessionRevocationBroadcaster);
         }
 
         @Test
