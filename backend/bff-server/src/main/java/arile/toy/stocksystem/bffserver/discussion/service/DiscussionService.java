@@ -9,6 +9,7 @@ import arile.toy.stocksystem.bffserver.discussion.repository.DiscussionScrapRepo
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionCommentNotFoundException;
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionForbiddenException;
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionPostNotFoundException;
+import arile.toy.stocksystem.bffserver.stockinfo.repository.StockDetailSnapshotRepository;
 import arile.toy.stocksystem.bffserver.user.dto.UserProfile;
 import arile.toy.stocksystem.bffserver.user.service.UserProfileService;
 import lombok.RequiredArgsConstructor;
@@ -35,11 +36,14 @@ public class DiscussionService {
     private final DiscussionCommentRepository commentRepository;
     private final DiscussionReactionRepository reactionRepository;
     private final DiscussionScrapRepository scrapRepository;
+    private final StockDetailSnapshotRepository stockDetailSnapshotRepository;   // 서버 기준 종목명
 
     @Transactional
     public PostDetail createPost(String authorId, PostCreateRequest request) {
+        // 종목명은 클라이언트 값 대신 서버의 종목 상세(종목 코드 기준)에서 찾아 씀 — 없을 때만 요청 값
         var entity = DiscussionPostEntity.of(
-                request.stockCode(), request.stockName(), request.title(), authorId, request.content());
+                request.stockCode(), resolveStockName(request.stockCode(), request.stockName()),
+                request.title(), authorId, request.content());
 
         var saved = postRepository.save(entity);
 
@@ -348,5 +352,14 @@ public class DiscussionService {
 
         Long nextCursor = hasNext ? page.get(page.size() - 1).getPostId() : null;
         return new CursorPage<>(items, nextCursor, hasNext);
+    }
+
+    /** 서버의 종목 상세 시세 캐시(상세 화면을 보는 동안 5초마다 갱신, 30초 유지)에 있는 이름, 캐시가 없으면 요청 값 */
+    private String resolveStockName(String stockCode, String requestedName) {
+        var detail = stockDetailSnapshotRepository.getLatest(stockCode);
+        if (detail != null && detail.stockName() != null && !detail.stockName().isBlank()) {
+            return detail.stockName();
+        }
+        return requestedName.strip();
     }
 }

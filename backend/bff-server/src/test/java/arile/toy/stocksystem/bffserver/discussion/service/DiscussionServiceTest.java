@@ -24,6 +24,8 @@ import arile.toy.stocksystem.bffserver.discussion.repository.DiscussionScrapRepo
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionCommentNotFoundException;
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionForbiddenException;
 import arile.toy.stocksystem.bffserver.exception.discussion.DiscussionPostNotFoundException;
+import arile.toy.stocksystem.bffserver.stockinfo.dto.StockDetailTickMessage;
+import arile.toy.stocksystem.bffserver.stockinfo.repository.StockDetailSnapshotRepository;
 import arile.toy.stocksystem.bffserver.user.dto.UserProfile;
 import arile.toy.stocksystem.bffserver.user.service.UserProfileService;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +71,7 @@ class DiscussionServiceTest {
     @Mock private DiscussionCommentRepository commentRepository;
     @Mock private DiscussionReactionRepository reactionRepository;
     @Mock private DiscussionScrapRepository scrapRepository;
+    @Mock private StockDetailSnapshotRepository stockDetailSnapshotRepository;
 
     @InjectMocks
     private DiscussionService service;
@@ -117,6 +120,22 @@ class DiscussionServiceTest {
             service.createPost(AUTHOR, new PostCreateRequest("005930", "삼성전자", "제목", "내용"));
 
             verify(postRepository).save(argThat(p -> p.getAuthorId().equals(AUTHOR)));
+        }
+
+        @Test
+        @DisplayName("작성: 종목명은 서버의 종목 상세 이름을 쓰고, 없으면 요청 값을 쓴다")
+        void create_usesServerStockName() {
+            given(postRepository.save(any(DiscussionPostEntity.class)))
+                    .willAnswer(invocation -> invocation.getArgument(0));
+            var detail = mock(StockDetailTickMessage.class);
+            given(detail.stockName()).willReturn("삼성전자");
+            given(stockDetailSnapshotRepository.getLatest("005930")).willReturn(detail);
+
+            service.createPost(AUTHOR, new PostCreateRequest("005930", "가짜 이름", "제목", "내용"));
+            service.createPost(AUTHOR, new PostCreateRequest("000660", " SK하이닉스 ", "제목", "내용"));
+
+            verify(postRepository).save(argThat(p -> p.getStockCode().equals("005930") && p.getStockName().equals("삼성전자")));
+            verify(postRepository).save(argThat(p -> p.getStockCode().equals("000660") && p.getStockName().equals("SK하이닉스")));
         }
 
         @Test
