@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -66,6 +67,41 @@ public class MarketCloseCleanupService {
                 otocoCancelService::forceCancelOtoco);
 
         log.info("[MarketCloseCleanup] cleanup finished. stockCodes={}, failures={}", stockCodes, failures);
+        return failures;
+    }
+
+    /**
+     * 장 전 정리: before(오늘 0시 KST) 이전에 접수돼 아직 열린 항목을 강제 취소.
+     * 전날 마감 정리가 실패하고 남은 것들이다. 묶였던 예약은 전날 정산이 이미 풀었으므로,
+     * 여기서 나가는 환불은 account-server 가 '정산 이전 예약'으로 보고 무시한다(이중 환불 없음).
+     *
+     * @return 정리에 실패한 건수
+     */
+    public int cleanUpStale(List<String> stockCodes, Instant before) {
+        int failures = 0;
+
+        failures += cancelEach("stale order",
+                () -> orderService.findAllUnfilledOrdersBefore(stockCodes, before),
+                OrderEntity::getOrderId,
+                cancelService::forceCancel);
+
+        failures += cancelEach("stale auto-order",
+                () -> autoOrderService.findAllUntriggeredAutoOrdersBefore(stockCodes, before),
+                AutoOrderEntity::getAutoOrderId,
+                autoCancelService::forceAutoCancel);
+
+        failures += cancelEach("stale trailing-stop",
+                () -> trailingStopService.findAllUntriggeredTrailingStopsBefore(stockCodes, before),
+                TrailingStopEntity::getTrailingStopId,
+                trailingStopCancelService::forceCancelTrailingStop);
+
+        failures += cancelEach("stale otoco",
+                () -> otocoService.findAllUnfinishedOtocosBefore(stockCodes, before),
+                OtocoEntity::getOtocoId,
+                otocoCancelService::forceCancelOtoco);
+
+        log.info("[PreOpenCleanup] stale cleanup finished. stockCodes={}, before={}, failures={}",
+                stockCodes, before, failures);
         return failures;
     }
 
