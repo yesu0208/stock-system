@@ -69,7 +69,7 @@ class AuthControllerTest {
     @DisplayName("리프레시 토큰을 폐기하고 새 액세스·리프레시 토큰을 발급해, 리프레시 토큰은 HttpOnly 쿠키로 내려준다")
     void refresh_rotatesTokens() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(true);
+        given(refreshTokenRepository.consume("jti-old")).willReturn("user1");   // 꺼내면서 삭제
         given(userService.loadUserByUsername("user1")).willReturn(user);
         given(jwtService.generateAccessToken(user)).willReturn("new-access");
         given(jwtService.generateRefreshToken(user)).willReturn("new-refresh");
@@ -89,9 +89,9 @@ class AuthControllerTest {
                 .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(allOf(
                         containsString("refreshToken=;"), containsString("Path=/;"), containsString("Max-Age=0")))));
 
-        // 기존 토큰을 먼저 폐기한 뒤 새 토큰을 저장한다 (재사용 방지)
+        // 기존 토큰을 먼저 꺼내 폐기한 뒤 새 토큰을 저장한다 (재사용 방지)
         InOrder inOrder = inOrder(refreshTokenRepository);
-        inOrder.verify(refreshTokenRepository).delete("jti-old");
+        inOrder.verify(refreshTokenRepository).consume("jti-old");
         inOrder.verify(refreshTokenRepository).save("jti-new", "user1", REFRESH_VALIDITY);
     }
 
@@ -108,12 +108,24 @@ class AuthControllerTest {
     @DisplayName("이미 폐기되었거나 로그아웃된 리프레시 토큰이면 401을 반환하고 새 토큰을 발급하지 않는다")
     void refresh_revokedToken_401() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(false);
+        given(refreshTokenRepository.consume("jti-old")).willReturn(null);
 
         mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
                 .andExpect(status().isUnauthorized());
 
-        verify(refreshTokenRepository, never()).delete(anyString());
+        verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("저장된 주인과 토큰의 사용자가 다르면 401을 반환한다")
+    void refresh_ownerMismatch_401() throws Exception {
+        givenValidOldToken();
+        given(refreshTokenRepository.consume("jti-old")).willReturn("someone-else");
+
+        mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
+                .andExpect(status().isUnauthorized());
+
         verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
         verifyNoInteractions(userService);
     }
@@ -134,14 +146,14 @@ class AuthControllerTest {
     @DisplayName("탈퇴한 사용자면 401을 반환한다 (기존 토큰은 이미 폐기됨)")
     void refresh_userNotFound_401() throws Exception {
         givenValidOldToken();
-        given(refreshTokenRepository.exists("jti-old")).willReturn(true);
+        given(refreshTokenRepository.consume("jti-old")).willReturn("user1");
         given(userService.loadUserByUsername("user1"))
                 .willThrow(new UserNotFoundException());
 
         mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
                 .andExpect(status().isUnauthorized());
 
-        verify(refreshTokenRepository).delete("jti-old");
+        verify(refreshTokenRepository).consume("jti-old");
         verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
     }
 }

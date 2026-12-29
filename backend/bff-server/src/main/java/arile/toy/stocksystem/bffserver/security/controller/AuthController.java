@@ -38,11 +38,11 @@ public class AuthController {
             String username = jwtService.getUsernameFromRefreshToken(refreshToken);
             String jti = jwtService.getJtiFromRefreshToken(refreshToken);
 
-            if (!refreshTokenRepository.exists(jti)) {
+            // 꺼내면서 삭제(원자적) — 같은 토큰으로 동시에 두 번 재발급되지 않게, 주인도 확인
+            String owner = refreshTokenRepository.consume(jti);
+            if (owner == null || !owner.equals(username)) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
             }
-
-            refreshTokenRepository.delete(jti);
 
             var userDetails = userService.loadUserByUsername(username);
 
