@@ -29,8 +29,11 @@ public class PortfolioCalculator {
     private final SectorRegistry sectorRegistry;
 
     public PortfolioResponse calculate(String username) {
+        return calculate(username, accountPullService.getAccountMessage(username));
+    }
 
-        AccountSnapshot snapshot = accountPullService.getAccountMessage(username);
+    /** 이미 읽은 계좌 스냅샷으로 계산 (계좌 계산과 Redis 읽기를 한 번으로 공유) */
+    public PortfolioResponse calculate(String username, AccountSnapshot snapshot) {
 
         long cash = snapshot.availableCash() + snapshot.reservedCash();
 
