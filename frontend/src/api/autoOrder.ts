@@ -1,4 +1,4 @@
-import api from '../lib/api'
+import api from './axios'
 import type { AutoOrderResponse } from '../types/autoOrder'
 import type { LeverageRatio } from '../types/order'
 

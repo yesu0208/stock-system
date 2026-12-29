@@ -2,8 +2,8 @@ import instance from './axios'
 import type { AlertDirection } from '../types/alert'
 
 /**
- * 트레이딩 액션(주문/취소/OTOCO 등)이 아니라 알림 등록/해지이므로
- * lib/api.ts가 아니라 axios.ts 계열로 분류
+ * 알림 등록/해지
+ * 모든 API 모듈이 axios.ts 인스턴스 하나를 씀 (토큰 재발급·실패 처리를 한 곳에서)
  */
 
 export interface AlertRequest {

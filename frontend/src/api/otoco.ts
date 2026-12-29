@@ -1,4 +1,4 @@
-import api from '../lib/api'
+import api from './axios'
 import type { OtocoRequest, OtocoResponse, OtocoCancelRequest, OtocoCancelResponse } from '../types/otoco'
 
 export async function placeOtocoOrder(req: OtocoRequest): Promise<OtocoResponse> {

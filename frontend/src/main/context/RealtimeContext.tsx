@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { IMessage, StompSubscription } from '@stomp/stompjs'
-import { getStockClient, reconnectStomp } from '../../api/stompClient'
+import type { Client, IMessage, StompSubscription } from '@stomp/stompjs'
+import { getStockClient, reconnectStomp, updateStompToken } from '../../api/stompClient'
 import { tokenStorage } from '../../utils/token'
 import type { TradePriceTickMessage } from '../../types/tradePriceTickMessage'
 import type { BidAskPriceTickMessage } from '../../types/bidAskPriceTickMessage'
@@ -24,6 +24,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const [connected, setConnected] = useState(false)
     const listenersRef = useRef<Map<string, Set<(body: any) => void>>>(new Map())
     const subscriptionsRef = useRef<Map<string, StompSubscription>>(new Map())
+    /** 지금 쓰는 클라이언트 — 로그아웃으로 바뀐 이전 클라이언트의 늦은 이벤트는 무시 */
+    const activeClientRef = useRef<Client | null>(null)
+    /** 토큰 유무 (로그인·로그아웃 때만 재연결) */
+    const hadTokenRef = useRef<boolean>(!!tokenStorage.get())
 
     const ensureSubscribed = useCallback((destination: string) => {
         const client = getStockClient()
@@ -36,24 +40,52 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         subscriptionsRef.current.set(destination, sub)
     }, [])
 
+    /**
+     * 클라이언트 이벤트 연결
+     *  - (재)연결될 때마다 모든 구독을 다시 만듦 → 서버가 구독 시점에 미체결·잔고 등 스냅샷을 다시 보냄
+     *  - 끊기면 기존 구독은 모두 무효이므로 기록을 지움
+     *    (기록이 남아 있으면 재연결 뒤 재구독을 건너뛰어 시세·주문·체결 알림이 끊김. 로그인 직후 재연결도 같음)
+     */
+    const bindClient = useCallback((client: Client) => {
+        activeClientRef.current = client
+
+        client.onConnect = () => {
+            if (activeClientRef.current !== client) return
+            setConnected(true)
+            listenersRef.current.forEach((_set, destination) => ensureSubscribed(destination))
+        }
+
+        const onConnectionLost = () => {
+            if (activeClientRef.current !== client) return
+            setConnected(false)
+            subscriptionsRef.current.clear()
+        }
+        client.onWebSocketClose = onConnectionLost
+        client.onDisconnect = onConnectionLost
+    }, [ensureSubscribed])
+
     useEffect(() => {
         // 토큰 유무와 무관하게 연결한다.
         // 토큰이 없으면 익명 연결(공개 채널만 구독 가능), 있으면 인증 연결.
         const client = getStockClient()
-
-        client.onConnect = () => {
-            setConnected(true)
-            listenersRef.current.forEach((_set, destination) => ensureSubscribed(destination))
-        }
-        client.onWebSocketClose = () => setConnected(false)
+        bindClient(client)
 
         client.activate()
 
         // 로그인/로그아웃으로 토큰이 바뀌면 연결 상태를 갱신
         const unsubscribeToken = tokenStorage.subscribe((token) => {
+            const hasToken = !!token
+
+            // 토큰 재발급(로그인 상태 그대로)은 재연결하지 않고 다음 재연결 때 쓸 헤더만 바꿈
+            // (재발급(약 15분)마다 재연결하면 그 사이 시세·알림을 놓침)
+            if (hasToken === hadTokenRef.current) {
+                updateStompToken()
+                return
+            }
+            hadTokenRef.current = hasToken
             setConnected(false)
 
-            if (token) {
+            if (hasToken) {
                 // 로그인: 기존(익명) 연결에 인증 헤더를 새로 실어 재연결
                 reconnectStomp()
                 return
@@ -64,11 +96,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             // 다시 연결해 로그인 화면의 시세 표시를 이어간다.
             window.setTimeout(() => {
                 const freshClient = getStockClient()
-                freshClient.onConnect = () => {
-                    setConnected(true)
-                    listenersRef.current.forEach((_set, destination) => ensureSubscribed(destination))
-                }
-                freshClient.onWebSocketClose = () => setConnected(false)
+                subscriptionsRef.current.clear()   // 이전 클라이언트의 구독 기록 정리
+                bindClient(freshClient)
                 if (!freshClient.active) freshClient.activate()
             }, 0)
         })
@@ -79,7 +108,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             subscriptionsRef.current.clear()
             client.deactivate()
         }
-    }, [ensureSubscribed])
+    }, [bindClient])
 
     const subscribeDestination = useCallback(
         (destination: string, onMessage: (body: any) => void) => {
