@@ -225,7 +225,7 @@ class OrderServiceRegisterTest {
         assertThat(entityCaptor.getValue().getOrderStatus()).isEqualTo(OrderStatus.CANCELED);
 
         then(orderQueueRegistry).should().orderCancel(1L, STOCK_CODE);
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE), any());
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
         then(orderResponseEventPublisher).should(never()).publish(any());
         then(stockServerOrderResponseRepository).shouldHaveNoInteractions();
@@ -251,7 +251,7 @@ class OrderServiceRegisterTest {
         ArgumentCaptor<OrderEntity> entityCaptor = ArgumentCaptor.forClass(OrderEntity.class);
         then(orderRepository).should(times(2)).save(entityCaptor.capture());
         assertThat(entityCaptor.getValue().getOrderStatus()).isEqualTo(OrderStatus.CANCELED);
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE), any());
     }
 
     @DisplayName("취소 상태 저장까지 실패해도 원래 예외에 첨부한 뒤, 환불과 에러 발행은 그대로 진행한다")
@@ -278,7 +278,7 @@ class OrderServiceRegisterTest {
                         .extracting(Throwable::getMessage)
                         .isEqualTo("cancel save error"));
 
-        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE));
+        then(accountCommandRecorder).should().recordVoidCash(anyString(), eq(USERNAME), eq(700_000L + FEE), any());
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
 
@@ -296,7 +296,7 @@ class OrderServiceRegisterTest {
 
         then(orderRepository).should(times(1)).save(any(OrderEntity.class));
         then(orderQueueRegistry).shouldHaveNoInteractions();
-        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY));
+        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), any());
         then(orderResponseEventPublisher).should().publishError(request, OrderErrorCode.INTERNAL_ERROR);
     }
 
@@ -312,7 +312,7 @@ class OrderServiceRegisterTest {
         assertThatThrownBy(() -> sut.registerOrder(request, false))
                 .isInstanceOf(IllegalStateException.class);
 
-        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(QUANTITY));
+        then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.X2), eq(QUANTITY), any());
     }
 
     @DisplayName("자동주문에서 발생한 주문은 예외가 나도 환불하지 않고 내부 에러만 발행한다")
@@ -444,7 +444,7 @@ class OrderServiceRegisterTest {
 
             then(orderQueueRegistry).shouldHaveNoInteractions();
             then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE),
-                    eq(LeverageRatio.SPOT), eq(QUANTITY));
+                    eq(LeverageRatio.SPOT), eq(QUANTITY), any());
         } finally {
             org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
         }
