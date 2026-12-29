@@ -12,12 +12,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -51,7 +54,28 @@ class LocalProfileImageStorageTest {
     }
 
     private static MockMultipartFile image(String filename, String contentType) {
-        return new MockMultipartFile("image", filename, contentType, CONTENT);
+        return new MockMultipartFile("image", filename, contentType, content(filename));
+    }
+
+    /** 확장자에 맞는 파일 시작 바이트(매직 바이트) + 본문 */
+    static byte[] content(String filename) {
+        String lower = filename == null ? "" : filename.toLowerCase(Locale.ROOT);
+        byte[] signature;
+        if (lower.endsWith(".png")) {
+            signature = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            signature = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0};
+        } else if (lower.endsWith(".gif")) {
+            signature = new byte[]{'G', 'I', 'F', '8', '9', 'a'};
+        } else if (lower.endsWith(".webp")) {
+            signature = new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
+        } else {
+            signature = new byte[0];
+        }
+        byte[] result = new byte[signature.length + CONTENT.length];
+        System.arraycopy(signature, 0, result, 0, signature.length);
+        System.arraycopy(CONTENT, 0, result, signature.length, CONTENT.length);
+        return result;
     }
 
     private static void assertNoFileSavedFor(String username) throws IOException {
@@ -86,7 +110,7 @@ class LocalProfileImageStorageTest {
 
         assertThat(url).matches("/uploads/profile/user1_[0-9a-f-]{36}" + Pattern.quote(extension));
         Path saved = trackSavedFile(url);
-        assertThat(Files.readAllBytes(saved)).isEqualTo(CONTENT);
+        assertThat(Files.readAllBytes(saved)).isEqualTo(content(filename));
     }
 
     @Test
@@ -166,6 +190,7 @@ class LocalProfileImageStorageTest {
         given(file.isEmpty()).willReturn(false);
         given(file.getOriginalFilename()).willReturn("photo.png");
         given(file.getContentType()).willReturn("image/png");
+        given(file.getInputStream()).willReturn(new ByteArrayInputStream(content("photo.png")));
         willThrow(new IOException("disk full")).given(file).transferTo(any(Path.class));
 
         assertThatThrownBy(() -> storage.store(file, "user1"))
@@ -185,5 +210,18 @@ class LocalProfileImageStorageTest {
         assertThatThrownBy(() -> storage.store(file, "user1"))
                 .isInstanceOfSatisfying(ClientErrorException.class,
                         e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"fake.png", "fake.jpg", "fake.gif", "fake.webp"})
+    @DisplayName("확장자·Content-Type 이 이미지여도 파일 내용(매직 바이트)이 맞지 않으면 400으로 거부한다")
+    void store_signatureMismatch(String filename) throws IOException {
+        String username = "sig" + Math.abs(filename.hashCode());
+        MockMultipartFile html = new MockMultipartFile("image", filename, "image/png",
+                "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.UTF_8));
+
+        assertBadRequest(() -> storage.store(html, username));
+
+        assertNoFileSavedFor(username);
     }
 }
