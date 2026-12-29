@@ -78,52 +78,6 @@ public class AccountCommandRecorder {
                 ratio.isSpot() ? null : ratio.name(), null, quantity, reservedAt));
     }
 
-    // ---------------------------------------------------------------- 예약 시각 없는 버전 (호출부를 옮기는 동안만 유지)
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional
-    public void recordRefundCash(String requestId, String username, long amount) {
-        recordRefundCash(requestId, username, amount, null);
-    }
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional
-    public void recordRefundStock(String requestId, String username, String stockCode, LeverageRatio leverageRatio, int quantity) {
-        recordRefundStock(requestId, username, stockCode, leverageRatio, quantity, null);
-    }
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordRefundCashIndependently(String requestId, String username, long amount) {
-        recordRefundCash(requestId, username, amount, null);
-    }
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordRefundStockIndependently(String requestId, String username, String stockCode,
-                                              LeverageRatio leverageRatio, int quantity) {
-        recordRefundStock(requestId, username, stockCode, leverageRatio, quantity, null);
-    }
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordVoidCash(String reserveRequestId, String username, long amount) {
-        recordVoidCash(reserveRequestId, username, amount, null);
-    }
-
-    /** @deprecated reservedAt 을 넘기는 버전을 쓴다. 남은 호출부를 옮긴 뒤 삭제 */
-    @Deprecated
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordVoidStock(String reserveRequestId, String username, String stockCode, LeverageRatio leverageRatio,
-                                int quantity) {
-        recordVoidStock(reserveRequestId, username, stockCode, leverageRatio, quantity, null);
-    }
-
     /**
      * 무효화 명령의 outbox requestId. account-server 에는 원래 예약의 requestId 를 보낸다
      * ({@link AccountCommandOutboxPublisher} 가 ":void" 를 떼고 보냄).
