@@ -7,6 +7,13 @@ market-phase:
 server:
   forward-headers-strategy: native
 
+# 사용자별 주문 속도 제한 (토큰 버킷: 최대 capacity 건 연속, 초당 refill-per-second 건 회복)
+rate-limit:
+  order:
+    enabled: ${ORDER_RATE_LIMIT_ENABLED:true}
+    capacity: ${ORDER_RATE_LIMIT_CAPACITY:20}
+    refill-per-second: ${ORDER_RATE_LIMIT_REFILL_PER_SECOND:5}
+
 account:
   initial-balance: 1000000000
 

@@ -4,6 +4,8 @@
 
 x-loadtest-env: &loadtest-env
   MARKET_PHASE_FORCE_OPEN: "true"
+  # 처리량 측정이 목적이므로 사용자별 주문 속도 제한을 끔
+  ORDER_RATE_LIMIT_ENABLED: "false"
 
 services:
   bff-server:
