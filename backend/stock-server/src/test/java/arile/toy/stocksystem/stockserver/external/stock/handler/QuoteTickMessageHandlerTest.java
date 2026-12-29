@@ -72,14 +72,12 @@ class QuoteTickMessageHandlerTest {
         @Mock private RedisStockSummaryEventPublisher publisher;
         @Mock private StockServerRedisStockSummaryRepository repository;
 
-        @DisplayName("현재가·전일 대비를 저장·발행하고, 파싱할 수 없는 레코드는 건너뛴다")
+        @DisplayName("파싱된 현재가·전일 대비를 저장·발행한다 (파싱 실패 레코드는 파서가 null 로 걸러 냄)")
         @Test
         void givenTicks_whenHandling_thenSavesValid() {
             var sut = new StockSummaryTickMessageHandler(publisher, repository);
 
-            sut.handle(TickMessages.message("H0STCNT0",
-                    TickMessages.tradeRecord("005930", "70000", -300),
-                    TickMessages.tradeRecord("000660", "x", 0)));
+            sut.process(new StockSummaryTickMessage("005930", 70_000, -300));
 
             then(repository).should().save(new StockSummaryTickMessage("005930", 70_000, -300));
             then(repository).shouldHaveNoMoreInteractions();

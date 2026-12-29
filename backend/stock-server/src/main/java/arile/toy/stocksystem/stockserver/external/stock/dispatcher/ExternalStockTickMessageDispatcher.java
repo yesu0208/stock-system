@@ -4,6 +4,8 @@ import arile.toy.stocksystem.stockserver.external.stock.handler.BidAskPriceTickM
 import arile.toy.stocksystem.stockserver.external.stock.handler.StateTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.handler.StockSummaryTickMessageHandler;
 import arile.toy.stocksystem.stockserver.external.stock.handler.TradePriceTickMessageHandler;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser.ParsedTradeTick;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -30,8 +32,15 @@ public class ExternalStockTickMessageDispatcher {
             String trId = parts[1];
 
             if (trId.equals("H0STCNT0")) {
-                runSafely("tradePrice", () -> tradePriceTickMessageHandler.handle(message));
-                runSafely("stockSummary", () -> stockSummaryTickMessageHandler.handle(message));
+                // 한 번만 파싱하고, 레코드마다 체결가 처리 → 요약 처리 순으로 실행
+                for (ParsedTradeTick tick : TradePriceTickParser.parse(message)) {
+                    if (tick.trade() != null) {
+                        runSafely("tradePrice", () -> tradePriceTickMessageHandler.process(tick.trade()));
+                    }
+                    if (tick.summary() != null) {
+                        runSafely("stockSummary", () -> stockSummaryTickMessageHandler.process(tick.summary()));
+                    }
+                }
             } else {
                 runSafely("bidAskPrice", () -> bidAskPriceTickMessageHandler.handle(message));
             }
