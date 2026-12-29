@@ -21,4 +21,7 @@ public interface UserAccountRedisRepository {
 
     /** 마지막 정산 시각 (없으면 null) */
     Long getSettledAt(String username);
+
+    /** 계좌 상태 필드 그대로 (없으면 null — getAccountStatus 는 없을 때 NORMAL 로 채움) */
+    String findAccountStatus(String username);
 }

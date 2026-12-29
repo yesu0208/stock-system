@@ -97,6 +97,12 @@ public class UserAccountRedisRepositoryImpl implements UserAccountRedisRepositor
     }
 
     @Override
+    public String findAccountStatus(String username) {
+        Object value = redisTemplate.opsForHash().get(key(username), "accountStatus");
+        return value == null ? null : value.toString();
+    }
+
+    @Override
     public Long getSettledAt(String username) {
         Object value = redisTemplate.opsForHash().get(key(username), "settledAt");
         return value == null ? null : Long.parseLong(value.toString());
