@@ -2,6 +2,7 @@ package arile.toy.stocksystem.stockserver.market.phase;
 
 import arile.toy.stocksystem.stockserver.external.stock.checker.MarketTimeChecker;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ class MarketPhaseServiceTest {
     @Mock private ExternalStockProperties stockProperties;
     @Mock private MarketPhasePublisher marketPhasePublisher;
     @Mock private MarketTimeChecker marketTimeChecker;
+    @Mock private StockTradingState stockTradingState;
 
     @Nested
     @DisplayName("updateMarketPhase")
@@ -45,6 +47,19 @@ class MarketPhaseServiceTest {
 
             assertThat(registry.getPhase(OPEN_STOCK)).isEqualTo(StockServerMarketPhase.OPEN);
             then(marketPhasePublisher).should().publish(OPEN_STOCK, StockServerMarketPhase.OPEN);
+        }
+
+        @DisplayName("정규장·애프터마켓이 시작되면 그 종목의 접속매매 판단을 초기화하고, 다른 단계에서는 그대로 둔다")
+        @Test
+        void givenTradingSession_whenUpdating_thenResetsContinuity() {
+            sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.OPEN);
+            sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.CLOSING_CALL);
+            sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.CLOSED);
+            sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.AFTER);
+
+            then(stockTradingState).should().resetContinuity(OPEN_STOCK);
+            then(stockTradingState).should().resetForAfterMarket(OPEN_STOCK);
+            then(stockTradingState).shouldHaveNoMoreInteractions();
         }
 
         @DisplayName("이미 같은 상태면 다시 발행하지 않는다")
