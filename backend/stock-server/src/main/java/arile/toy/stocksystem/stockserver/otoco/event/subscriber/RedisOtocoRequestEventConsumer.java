@@ -1,8 +1,12 @@
 package arile.toy.stocksystem.stockserver.otoco.event.subscriber;
 
+import arile.toy.stocksystem.common.market.KrxPriceRules;
 import arile.toy.stocksystem.stockserver.common.stream.AbstractRedisStreamConsumer;
 import arile.toy.stocksystem.stockserver.market.phase.StockServerMarketPhaseRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
+import arile.toy.stocksystem.stockserver.order.dto.OrderExecutionType;
+import arile.toy.stocksystem.stockserver.order.dto.OrderType;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoEntryDirection;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoExitMode;
 import arile.toy.stocksystem.stockserver.otoco.event.StockServerOtocoRequestEvent;
@@ -10,6 +14,7 @@ import arile.toy.stocksystem.stockserver.otoco.event.publisher.OtocoResponseEven
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoResultCode;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -38,6 +43,13 @@ public class RedisOtocoRequestEventConsumer extends AbstractRedisStreamConsumer 
         this.otocoService = otocoService;
         this.registry = registry;
         this.responseEventPublisher = responseEventPublisher;
+    }
+
+    private PreTradeCheckService preTradeCheckService;   // 등록 사전 점검
+
+    @Autowired
+    public void setPreTradeCheckService(PreTradeCheckService preTradeCheckService) {
+        this.preTradeCheckService = preTradeCheckService;
     }
 
     @Override
@@ -106,9 +118,31 @@ public class RedisOtocoRequestEventConsumer extends AbstractRedisStreamConsumer 
             return;
         }
 
+        // 진입 가격(지정가 매수)의 호가 단위·가격제한폭, 수량·금액 상한, 거래 차단
+        if (preTradeCheckService != null) {
+            var check = preTradeCheckService.check(stockCode, OrderType.BUY,
+                    OrderExecutionType.LIMIT, entryTriggerPrice, orderQuantity);
+            if (!check.passed()) {
+                responseEventPublisher.publishError(request, OtocoResultCode.fromOrderError(check.errorCode()));
+                return;
+            }
+        }
+
+        // 가격으로 정한 익절·손절가는 그대로 지정가 매도 가격이 되므로 호가 단위에 맞아야 함
+        // (퍼센트는 서버가 호가 단위에 맞춰 계산)
+        // 가격제한폭은 보지 않음: 청산 주문은 현재가가 그 가격에 닿아야 나가므로 범위 밖 가격은 발동되지 않고 장 마감 때 취소됨
+        if (!onTickIfFixed(tpMode, tpPrice) || !onTickIfFixed(slMode, slPrice)) {
+            responseEventPublisher.publishError(request, OtocoResultCode.INVALID_TICK_SIZE);
+            return;
+        }
+
         log.info("Processing otoco username: {} for stock {}", username, stockCode);
 
         otocoService.registerOtoco(request);
+    }
+
+    private static boolean onTickIfFixed(OtocoExitMode mode, Integer price) {
+        return mode != OtocoExitMode.PRICE || KrxPriceRules.isOnTick(price);
     }
 
     private OtocoExitMode parseExitMode(Object raw) {

@@ -8,7 +8,10 @@ import arile.toy.stocksystem.stockserver.autoorder.service.AutoOrderService;
 import arile.toy.stocksystem.stockserver.common.stream.AbstractRedisStreamConsumer;
 import arile.toy.stocksystem.stockserver.market.phase.StockServerMarketPhaseRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
+import arile.toy.stocksystem.stockserver.order.dto.OrderExecutionType;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -37,6 +40,13 @@ public class RedisAutoOrderRequestEventConsumer extends AbstractRedisStreamConsu
         this.autoOrderService = autoOrderService;
         this.registry = registry;
         this.responseEventPublisher = responseEventPublisher;
+    }
+
+    private PreTradeCheckService preTradeCheckService;   // 등록 사전 점검
+
+    @Autowired
+    public void setPreTradeCheckService(PreTradeCheckService preTradeCheckService) {
+        this.preTradeCheckService = preTradeCheckService;
     }
 
     @Override
@@ -85,6 +95,16 @@ public class RedisAutoOrderRequestEventConsumer extends AbstractRedisStreamConsu
             log.info("Market closed. Skip auto order for stockCode {}", stockCode);
             responseEventPublisher.publishError(request, AutoOrderResultCode.MARKET_CLOSED);
             return;
+        }
+
+        // 발동 후 주문 가격(지정가)의 호가 단위·가격제한폭, 수량·금액 상한, 거래 차단
+        if (preTradeCheckService != null) {
+            var check = preTradeCheckService.check(stockCode, autoOrderType.toOrderType(),
+                    OrderExecutionType.LIMIT, orderPrice, orderQuantity);
+            if (!check.passed()) {
+                responseEventPublisher.publishError(request, AutoOrderResultCode.fromOrderError(check.errorCode()));
+                return;
+            }
         }
 
         log.info("Processing order username: {} for stock {}", username, stockCode);

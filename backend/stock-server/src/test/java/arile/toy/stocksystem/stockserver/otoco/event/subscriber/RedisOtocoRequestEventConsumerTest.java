@@ -2,6 +2,10 @@ package arile.toy.stocksystem.stockserver.otoco.event.subscriber;
 
 import arile.toy.stocksystem.stockserver.market.phase.StockServerMarketPhaseRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
+import arile.toy.stocksystem.stockserver.order.dto.OrderErrorCode;
+import arile.toy.stocksystem.stockserver.order.dto.OrderExecutionType;
+import arile.toy.stocksystem.stockserver.order.dto.OrderType;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoEntryDirection;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoExitMode;
 import arile.toy.stocksystem.stockserver.otoco.dto.OtocoResultCode;
@@ -148,6 +152,45 @@ class RedisOtocoRequestEventConsumerTest {
 
         then(otocoService).shouldHaveNoInteractions();
         then(registry).shouldHaveNoInteractions();
+    }
+
+    // 진입 가격(지정가 매수) 사전 점검
+    @DisplayName("진입 가격이 사전 점검에서 거절되면 등록하지 않고 같은 이름의 결과 코드를 발행한다")
+    @Test
+    void givenPreTradeRejected_whenHandling_thenPublishesMappedCode() {
+        given(registry.isClosed("005930")).willReturn(false);
+        PreTradeCheckService preTradeCheckService = mock(PreTradeCheckService.class);
+        sut.setPreTradeCheckService(preTradeCheckService);
+        given(preTradeCheckService.check("005930", OrderType.BUY, OrderExecutionType.LIMIT, 70_000, 10))
+                .willReturn(new PreTradeCheckService.Result(OrderErrorCode.PRICE_OUT_OF_RANGE, null));
+
+        sut.handle(record(Map.of()));
+
+        then(otocoService).should(never()).registerOtoco(any());
+        then(responseEventPublisher).should().publishError(
+                argThat(request -> "005930".equals(request.stockCode())), eq(OtocoResultCode.PRICE_OUT_OF_RANGE));
+    }
+
+    @DisplayName("가격으로 정한 익절·손절가가 호가 단위에 맞지 않으면 INVALID_TICK_SIZE, 퍼센트 모드는 보지 않는다")
+    @ParameterizedTest(name = "{0}={1}")
+    @CsvSource({"tpPrice, 73550", "slPrice, 67950"})
+    void givenOffTickExitPrice_whenHandling_thenRejects(String field, String price) {
+        given(registry.isClosed("005930")).willReturn(false);
+
+        sut.handle(record(Map.of(field, price)));
+
+        then(otocoService).should(never()).registerOtoco(any());
+        then(responseEventPublisher).should().publishError(any(), eq(OtocoResultCode.INVALID_TICK_SIZE));
+    }
+
+    @DisplayName("퍼센트 모드면 익절·손절가 값과 관계없이 호가 단위를 보지 않고 등록한다")
+    @Test
+    void givenPctMode_whenOffTickPriceField_thenRegisters() {
+        given(registry.isClosed("005930")).willReturn(false);
+
+        sut.handle(record(Map.of("tpMode", "PCT", "tpPct", "5.0", "tpPrice", "73550")));
+
+        then(otocoService).should().registerOtoco(any());
     }
 
     private MapRecord<String, Object, Object> record(Map<String, String> overrides, String... removed) {

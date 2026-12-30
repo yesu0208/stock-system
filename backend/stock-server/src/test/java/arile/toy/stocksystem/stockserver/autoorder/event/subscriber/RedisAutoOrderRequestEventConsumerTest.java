@@ -7,6 +7,10 @@ import arile.toy.stocksystem.stockserver.autoorder.event.StockServerAutoOrderReq
 import arile.toy.stocksystem.stockserver.autoorder.service.AutoOrderService;
 import arile.toy.stocksystem.stockserver.market.phase.StockServerMarketPhaseRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
+import arile.toy.stocksystem.stockserver.order.dto.OrderErrorCode;
+import arile.toy.stocksystem.stockserver.order.dto.OrderExecutionType;
+import arile.toy.stocksystem.stockserver.order.dto.OrderType;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -150,6 +154,46 @@ class RedisAutoOrderRequestEventConsumerTest {
         value.put("orderQuantity", "10");
         value.put("leverageRatio", "X2");
         return value;
+    }
+
+    // 등록 사전 점검
+    @DisplayName("사전 점검에서 거절되면 등록하지 않고 같은 이름의 결과 코드를 발행한다")
+    @Test
+    void givenPreTradeRejected_whenHandling_thenPublishesMappedCode() {
+        PreTradeCheckService preTradeCheckService = mock(PreTradeCheckService.class);
+        sut.setPreTradeCheckService(preTradeCheckService);
+        given(preTradeCheckService.check("005930", OrderType.BUY, OrderExecutionType.LIMIT, 68_500, 10))
+                .willReturn(new PreTradeCheckService.Result(OrderErrorCode.INVALID_TICK_SIZE, null));
+
+        sut.handle(record(autoOrderValue()));
+
+        then(autoOrderService).shouldHaveNoInteractions();
+        then(responseEventPublisher).should().publishError(
+                argThat(request -> "005930".equals(request.stockCode())), eq(AutoOrderResultCode.INVALID_TICK_SIZE));
+    }
+
+    @DisplayName("사전 점검을 통과하면 그대로 등록한다 (매도 자동주문은 매도로 점검)")
+    @Test
+    void givenPreTradePassed_whenHandling_thenRegisters() {
+        PreTradeCheckService preTradeCheckService = mock(PreTradeCheckService.class);
+        sut.setPreTradeCheckService(preTradeCheckService);
+        given(preTradeCheckService.check("005930", OrderType.SELL, OrderExecutionType.LIMIT, 68_500, 10))
+                .willReturn(new PreTradeCheckService.Result(null, 68_500));
+        Map<Object, Object> value = autoOrderValue();
+        value.put("autoOrderType", "SELL");
+
+        sut.handle(record(value));
+
+        then(autoOrderService).should().registerAutoOrder(StockServerAutoOrderRequestEvent.of(
+                "user", "005930", AutoOrderType.SELL, 69_000, 68_500, 10, LeverageRatio.X2));
+    }
+
+    @DisplayName("주문 오류 코드 → 자동주문 결과 코드 변환 (같은 이름이 없으면 INTERNAL_ERROR)")
+    @Test
+    void whenMappingOrderError_thenSameNameOrInternalError() {
+        assertThat(AutoOrderResultCode.fromOrderError(OrderErrorCode.TRADING_HALTED)).isEqualTo(AutoOrderResultCode.TRADING_HALTED);
+        assertThat(AutoOrderResultCode.fromOrderError(OrderErrorCode.PRICE_OUT_OF_RANGE)).isEqualTo(AutoOrderResultCode.PRICE_OUT_OF_RANGE);
+        assertThat(AutoOrderResultCode.fromOrderError(OrderErrorCode.MARKET_ORDER_NOT_ALLOWED)).isEqualTo(AutoOrderResultCode.INTERNAL_ERROR);
     }
 
     private MapRecord<String, Object, Object> record(Map<Object, Object> value) {
