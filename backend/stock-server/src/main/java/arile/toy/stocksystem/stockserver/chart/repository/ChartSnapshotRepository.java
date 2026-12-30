@@ -42,4 +42,21 @@ public class ChartSnapshotRepository {
             log.warn("분봉 캐시 저장 실패. stockCode={}", stockCode, e);
         }
     }
+
+    /**
+     * 일봉 캐시 읽기 (기준가 계산용: 오늘 틱이 아직 없을 때 전 거래일 종가)
+     * 없거나 깨져 있으면 빈 목록
+     */
+    public List<CandleData> findDaily(String stockCode) {
+        try {
+            String json = redisTemplate.opsForValue().get(DAILY_PREFIX + stockCode);
+            if (json == null || json.isBlank()) {
+                return List.of();
+            }
+            return List.of(objectMapper.readValue(json, CandleData[].class));
+        } catch (Exception e) {
+            log.warn("일봉 캐시 읽기 실패. stockCode={}", stockCode, e);
+            return List.of();
+        }
+    }
 }
