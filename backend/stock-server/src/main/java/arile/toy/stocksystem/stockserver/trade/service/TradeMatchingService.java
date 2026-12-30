@@ -3,6 +3,7 @@ package arile.toy.stocksystem.stockserver.trade.service;
 import arile.toy.stocksystem.stockserver.exception.OrderNotFoundException;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.lock.StockLockRegistry;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState.TickKind;
 import arile.toy.stocksystem.stockserver.order.dto.OrderDto;
 import arile.toy.stocksystem.stockserver.order.dto.OrderQueueRegistry;
 import arile.toy.stocksystem.stockserver.order.dto.OrderStatus;
@@ -31,23 +32,35 @@ public class TradeMatchingService {
     private final TradeResponseEventPublisher tradeResponseEventPublisher;
     private final QueuePositionBroadcastService queuePositionBroadcastService;
 
+    /** 접속매매 틱으로 처리 (틱 종류를 모를 때) */
     public void getExternalTickMessageAndTrade(TradePriceTickMessage tradePriceTickMessage) {
+        getExternalTickMessageAndTrade(tradePriceTickMessage, TickKind.CONTINUOUS);
+    }
+
+    /**
+     * 체결 틱 한 건으로 우리 주문을 체결
+     * @param kind 단일가 체결이면 체결가에 닿는 매수·매도를 각각, 접속매매면 체결 구분(1 매수·5 매도) 쪽만
+     */
+    public void getExternalTickMessageAndTrade(TradePriceTickMessage tradePriceTickMessage, TickKind kind) {
+        if (kind == TickKind.OTHER) {
+            return;
+        }
         ReentrantLock lock = stockLockRegistry.lock(tradePriceTickMessage.stockCode());
 
         lock.lock();
         try {
-            matchAndExecuteWithinLock(tradePriceTickMessage);
+            matchAndExecuteWithinLock(tradePriceTickMessage, kind);
         } finally {
             lock.unlock();
         }
     }
 
-    private void matchAndExecuteWithinLock(TradePriceTickMessage tick) {
+    private void matchAndExecuteWithinLock(TradePriceTickMessage tick, TickKind kind) {
 
         String stockCode = tick.stockCode();
         int tradePrice = tick.curPrice();
         int leftQuantity = tick.tradingVolumeTick();
-        String tradingType = tick.tradingType();
+        String tradingType = kind == TickKind.AUCTION ? "3" : tick.tradingType();
 
         switch (tradingType) {
             case "1" -> {
@@ -60,7 +73,7 @@ public class TradeMatchingService {
                     broadcastQueuePosition(stockCode, OrderType.BUY);
                 }
             }
-            case "3", "" -> {
+            case "3" -> {
                 if (matchAndExecuteCallAuction(stockCode, tradePrice, leftQuantity)) {
                     broadcastQueuePosition(stockCode, OrderType.BUY);
                     broadcastQueuePosition(stockCode, OrderType.SELL);

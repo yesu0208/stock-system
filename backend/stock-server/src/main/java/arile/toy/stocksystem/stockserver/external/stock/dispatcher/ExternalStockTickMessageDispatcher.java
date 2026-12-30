@@ -39,9 +39,11 @@ public class ExternalStockTickMessageDispatcher {
                 for (ParsedTradeTick tick : TradePriceTickParser.parse(message)) {
                     stockTickExecutor.execute(tick.stockCode(), () -> {
                         if (tick.trade() != null) {
-                            runSafely("tradePrice", () -> tradePriceTickMessageHandler.process(tick.trade()));
+                            runSafely("tradePrice", () -> tradePriceTickMessageHandler.process(tick.trade(), tick.meta()));
                         }
-                        if (tick.summary() != null) {
+                        // 예상 체결가 틱(장전·장후 예상, VI 단일가 중)은 현재가 요약도 갱신하지 않음
+                        boolean expected = tick.meta().expectedPriceOnly() || tick.meta().viActive();
+                        if (tick.summary() != null && !expected) {
                             runSafely("stockSummary", () -> stockSummaryTickMessageHandler.process(tick.summary()));
                         }
                     });

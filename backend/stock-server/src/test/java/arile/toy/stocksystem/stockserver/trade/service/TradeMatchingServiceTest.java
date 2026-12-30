@@ -2,6 +2,7 @@ package arile.toy.stocksystem.stockserver.trade.service;
 
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.lock.StockLockRegistry;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState.TickKind;
 import arile.toy.stocksystem.stockserver.order.dto.*;
 import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderResponseRepository;
 import arile.toy.stocksystem.stockserver.order.service.QueuePositionBroadcastService;
@@ -293,18 +294,30 @@ class TradeMatchingServiceTest {
             then(queuePositionBroadcastService).should(times(1)).broadcast(STOCK_CODE, OrderType.SELL);
         }
 
-        @DisplayName("빈 문자열 체결 구분도 동시호가로 처리한다")
+        @DisplayName("단일가 체결 틱이면 체결 구분이 비어 있어도 동시호가로 처리한다")
         @Test
-        void givenEmptyTradingType_whenTick_thenTreatedAsCallAuction() {
+        void givenAuctionKind_whenTick_thenTreatedAsCallAuction() {
             enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
             enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
             givenSellExecutes(2L, 70_000, 5);
             givenBuyExecutes(1L, 70_000, 5);
 
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""));
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""), TickKind.AUCTION);
 
             then(tradeExecutionService).should().executeSellTrade(any(), eq(70_000), eq(5));
             then(tradeExecutionService).should().executeBuyTrade(any(), eq(70_000), eq(5));
+        }
+
+        @DisplayName("접속매매 틱인데 체결 구분이 비어 있거나, 다루지 않는 매매의 틱이면 체결하지 않는다")
+        @Test
+        void givenUnknownSide_whenTick_thenNoFill() {
+            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
+            enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
+
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""), TickKind.CONTINUOUS);
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "1"), TickKind.OTHER);
+
+            then(tradeExecutionService).shouldHaveNoInteractions();
         }
 
         @DisplayName("한쪽 대기열만 있으면 체결하지 않고 주문을 되돌린다 (동시호가는 매수·매도가 모두 있어야 체결)")
