@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.bffserver.order.controller;
 
+import arile.toy.stocksystem.bffserver.exception.ClientErrorException;
 import arile.toy.stocksystem.bffserver.exception.close.MarketClosedException;
 import arile.toy.stocksystem.bffserver.exception.leverage.LeverageNotAllowedException;
 import arile.toy.stocksystem.bffserver.leverage.dto.LeverageRatio;
@@ -9,6 +10,7 @@ import arile.toy.stocksystem.bffserver.order.dto.OrderRequest;
 import arile.toy.stocksystem.bffserver.order.dto.OrderResponse;
 import arile.toy.stocksystem.bffserver.order.dto.OrderType;
 import arile.toy.stocksystem.bffserver.order.service.OrderIngressService;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
@@ -19,6 +21,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.BDDMockito;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -60,6 +64,7 @@ class OrderControllerTest {
     @MockitoBean private BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     @MockitoBean private LeverageAccessValidator leverageAccessValidator;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private PreTradeGuard preTradeGuard;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
@@ -180,9 +185,37 @@ class OrderControllerTest {
     @DisplayName("[방어 코드] 인증 주체가 null이면 401을 반환한다")
     void order_nullPrincipal() {
         OrderController controller =
-                new OrderController(orderIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator);
+                new OrderController(orderIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator, preTradeGuard);
 
         assertThat(controller.order(REQUEST, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         verifyNoInteractions(orderIngressService);
+    }
+
+    @Test
+    @DisplayName("지정가는 호가 단위·금액까지, 시장가는 수량·개수만 1차 점검한다")
+    void order_runsPreTradeGuard() throws Exception {
+        mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isOk());
+        verify(preTradeGuard).checkOrder("user1", 70_000, 10, true);
+
+        mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"stockCode": "005930", "orderType": "BUY", "orderPrice": 70000, "orderQuantity": 10, "orderExecutionType": "MARKET"}
+                        """))
+                .andExpect(status().isOk());
+        verify(preTradeGuard).checkOrder("user1", 70_000, 10, false);
+    }
+
+    @Test
+    @DisplayName("1차 점검에서 거절되면 400 과 이유를 돌려주고 주문을 보내지 않는다")
+    void order_guardRejects() throws Exception {
+        BDDMockito.willThrow(new ClientErrorException(
+                        HttpStatus.BAD_REQUEST, "호가 단위에 맞지 않는 가격입니다."))
+                .given(preTradeGuard).checkOrder("user1", 70_000, 10, true);
+
+        mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("호가 단위에 맞지 않는 가격입니다."));
+
+        Mockito.verifyNoInteractions(orderIngressService);
     }
 }
