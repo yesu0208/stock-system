@@ -25,6 +25,8 @@ public final class TickMessages {
         f[20] = "600";
         f[21] = "1";
         f[41] = "900";
+        f[34] = "20";   // 장운영: 장중 보통 매매
+        f[46] = "2";    // 정규장
         return f;
     }
 
