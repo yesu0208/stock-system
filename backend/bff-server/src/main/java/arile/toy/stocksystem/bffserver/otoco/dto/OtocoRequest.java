@@ -27,6 +27,16 @@ public record OtocoRequest(
         return leverageRatio == null ? LeverageRatio.SPOT : leverageRatio;
     }
 
+    /** 가격으로 정한 익절가 (퍼센트면 null) */
+    public Integer fixedTakeProfitPrice() {
+        return tpMode == OtocoExitMode.PRICE ? tpPrice : null;
+    }
+
+    /** 가격으로 정한 손절가 (퍼센트면 null) */
+    public Integer fixedStopLossPrice() {
+        return slMode == OtocoExitMode.PRICE ? slPrice : null;
+    }
+
     /**
      * 익절 조건 검증. 모드에 해당하는 값이 있어야 하며
      * PRICE는 진입가보다 높아야 하고, PCT는 허용 범위 안이어야 한함.
