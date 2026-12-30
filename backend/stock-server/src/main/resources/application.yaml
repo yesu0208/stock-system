@@ -7,6 +7,11 @@ stock:
   tick-executor:
     lanes: ${STOCK_TICK_EXECUTOR_LANES:4}
 
+# 1회 주문 수량·금액 상한 (착오 주문 방지, bff order-limits 와 같은 값)
+order-limits:
+  max-quantity: ${ORDER_MAX_QUANTITY:1000000}
+  max-amount: ${ORDER_MAX_AMOUNT:10000000000}
+
 # 정규장·애프터마켓 중 체결·호가 틱이 이 시간(초) 넘게 끊기면 신규 주문을 막음 (시세 없이 체결되는 것 방지)
 trading-halt:
   feed-stale-seconds: ${TRADING_HALT_FEED_STALE_SECONDS:60}

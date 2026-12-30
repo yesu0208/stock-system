@@ -29,6 +29,12 @@ public record StockServerOrderRequestEvent(
                 origin, originId, null);
     }
 
+    /** 가격만 바꾼 사본 (시장가 → 매수 상한가·매도 하한가) */
+    public StockServerOrderRequestEvent withOrderPrice(Integer newOrderPrice) {
+        return new StockServerOrderRequestEvent(username, stockCode, orderType, newOrderPrice, orderQuantity,
+                leverageRatio, orderExecutionType, origin, originId, clientOrderId);
+    }
+
     public static StockServerOrderRequestEvent of(String username, String stockCode, OrderType orderType,
                                                   Integer orderPrice, Integer orderQuantity, LeverageRatio leverageRatio,
                                                   OrderExecutionType orderExecutionType) {

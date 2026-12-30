@@ -8,15 +8,24 @@ import arile.toy.stocksystem.stockserver.order.repository.OrderRepository;
 import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderResponseRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
 import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,6 +53,44 @@ class OrderServiceRegisterTest {
     @Mock private AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화 기록
     @Mock private QueuePositionBroadcastService queuePositionBroadcastService;
     @Spy private ReserveAmountCalculator reserveAmountCalculator = new ReserveAmountCalculator();
+    @Mock private PreTradeCheckService preTradeCheckService;
+
+    /** 기본은 통과 (가격 그대로) — 점검 자체는 PreTradeCheckServiceTest 에서 */
+    @BeforeEach
+    void passPreTradeCheck() {
+        Mockito.lenient().when(preTradeCheckService.check(any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> new PreTradeCheckService.Result(null, inv.getArgument(3)));
+    }
+
+    @DisplayName("사전 점검에서 거절되면 예약·저장 없이 그 사유로 거절을 발행한다")
+    @Test
+    void givenPreTradeRejected_whenRegistering_thenPublishesReason() {
+        var request = request(OrderType.BUY, LeverageRatio.SPOT);
+        given(preTradeCheckService.check(any(), any(), any(), any(), any()))
+                .willReturn(new PreTradeCheckService.Result(OrderErrorCode.PRICE_OUT_OF_RANGE, null));
+
+        assertThat(sut.registerOrder(request, false)).isNull();
+
+        then(orderResponseEventPublisher).should().publishError(any(), eq(OrderErrorCode.PRICE_OUT_OF_RANGE));
+        then(accountApiClient).shouldHaveNoInteractions();
+        then(orderRepository).should(never()).save(any());
+    }
+
+    @DisplayName("사전 점검이 가격을 바꾸면(시장가 → 상한가) 그 가격으로 예약·저장한다")
+    @Test
+    void givenMarketPriceResolved_whenRegistering_thenUsesResolvedPrice() {
+        var request = request(OrderType.BUY, LeverageRatio.SPOT);
+        given(preTradeCheckService.check(any(), any(), any(), any(), any()))
+                .willReturn(new PreTradeCheckService.Result(null, 91_000));
+        // 91,000 × 10 = 910,000, 수수료 136 (0.015%, 원 단위 내림 기준은 ReserveAmountCalculator)
+        given(accountApiClient.reserveCash(eq(USERNAME), ArgumentMatchers.longThat(a -> a > 910_000L), anyString()))
+                .willReturn(true);
+        givenSaveAssignsId();
+
+        OrderEntity result = sut.registerOrder(request, false);
+
+        assertThat(result.getOrderPrice()).isEqualTo(91_000);
+    }
 
     @DisplayName("현물 매수 주문이면 주문금액+수수료를 예약하고, 저장·대기열 등록·응답 발행을 한다")
     @Test
@@ -357,7 +404,7 @@ class OrderServiceRegisterTest {
         OrderEntity existing = OrderEntity.of(USERNAME, STOCK_CODE, OrderType.BUY, LeverageRatio.SPOT, PRICE, QUANTITY,
                 OrderStatus.OPEN, QUANTITY, OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null, FEE, null);
         existing.setOrderId(7L);
-        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(java.util.Optional.of(existing));
+        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(Optional.of(existing));
 
         OrderEntity result = sut.registerOrder(request, false);
 
@@ -371,7 +418,7 @@ class OrderServiceRegisterTest {
     @Test
     void givenClientOrderId_whenRegistering_thenUsesStableReserveRequestId() {
         var request = requestWithClientOrderId(OrderType.BUY, "c-1");
-        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(java.util.Optional.empty());
+        given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1")).willReturn(Optional.empty());
         given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE, "order-reserve:user:c-1")).willReturn(true);
         givenSaveAssignsId();
 
@@ -389,10 +436,10 @@ class OrderServiceRegisterTest {
                 OrderStatus.OPEN, QUANTITY, OrderExecutionType.LIMIT, OrderOrigin.MANUAL, null, FEE, null);
         first.setOrderId(7L);
         given(orderRepository.findByUsernameAndClientOrderId(USERNAME, "c-1"))
-                .willReturn(java.util.Optional.empty(), java.util.Optional.of(first));
+                .willReturn(Optional.empty(), Optional.of(first));
         given(accountApiClient.reserveCash(USERNAME, 700_000L + FEE, "order-reserve:user:c-1")).willReturn(true);
         given(orderRepository.save(any(OrderEntity.class)))
-                .willThrow(new org.springframework.dao.DataIntegrityViolationException("uk_orders_client_order_id"));
+                .willThrow(new DataIntegrityViolationException("uk_orders_client_order_id"));
 
         OrderEntity result = sut.registerOrder(request, false);
 
@@ -410,20 +457,20 @@ class OrderServiceRegisterTest {
         given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString()))
                 .willReturn(true);
         givenSaveAssignsId();
-        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.initSynchronization();
         try {
             sut.registerOrder(request, false);
 
             then(orderQueueRegistry).shouldHaveNoInteractions();
             then(orderResponseEventPublisher).shouldHaveNoInteractions();
 
-            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
-                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
 
             then(orderQueueRegistry).should().orderEnqueue(any());
             then(orderResponseEventPublisher).should().publish(any(StockServerOrderResponseMessage.class));
         } finally {
-            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.clearSynchronization();
         }
     }
 
@@ -434,19 +481,19 @@ class OrderServiceRegisterTest {
         given(accountApiClient.reserveStock(eq(USERNAME), eq(STOCK_CODE), eq(LeverageRatio.SPOT), eq(QUANTITY), anyString()))
                 .willReturn(true);
         givenSaveAssignsId();
-        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.initSynchronization();
         try {
             sut.registerOrder(request, false);
 
-            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+            TransactionSynchronizationManager.getSynchronizations()
                     .forEach(sync -> sync.afterCompletion(
-                            org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK));
+                            TransactionSynchronization.STATUS_ROLLED_BACK));
 
             then(orderQueueRegistry).shouldHaveNoInteractions();
             then(accountCommandRecorder).should().recordVoidStock(anyString(), eq(USERNAME), eq(STOCK_CODE),
                     eq(LeverageRatio.SPOT), eq(QUANTITY), any());
         } finally {
-            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.clearSynchronization();
         }
     }
 
