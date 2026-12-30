@@ -26,6 +26,11 @@ public class StockGroupRegistry {
         );
     }
 
+    /** 이 종목의 주문을 받는지 (stock-groups 설정에 있는지) */
+    public boolean isTradable(String stockCode) {
+        return stockCode != null && stockCodeToGroup.containsKey(stockCode);
+    }
+
     public String resolveGroup(String stockCode) {
         String group = stockCodeToGroup.get(stockCode);
         if (group == null) {
