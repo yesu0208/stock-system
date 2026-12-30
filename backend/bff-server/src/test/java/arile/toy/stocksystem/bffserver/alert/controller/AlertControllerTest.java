@@ -4,6 +4,7 @@ import arile.toy.stocksystem.bffserver.alert.dto.AlertDirection;
 import arile.toy.stocksystem.bffserver.alert.dto.AlertRequest;
 import arile.toy.stocksystem.bffserver.alert.dto.AlertResponse;
 import arile.toy.stocksystem.bffserver.alert.service.AlertIngressService;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
@@ -49,6 +50,7 @@ class AlertControllerTest {
 
     @MockitoBean private AlertIngressService alertIngressService;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private PreTradeGuard preTradeGuard;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
@@ -110,7 +112,7 @@ class AlertControllerTest {
     @Test
     @DisplayName("[방어 코드] 인증 주체가 null이면 401을 반환한다")
     void register_nullPrincipal() {
-        AlertController controller = new AlertController(alertIngressService);
+        AlertController controller = new AlertController(alertIngressService, preTradeGuard);
 
         assertThat(controller.register(REQUEST, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         verifyNoInteractions(alertIngressService);
