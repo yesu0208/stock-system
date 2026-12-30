@@ -30,8 +30,9 @@ public final class TickMessages {
         return f;
     }
 
+    /** H0STASP0 레코드 (실제와 같이 63개 필드, 시간 구분 0 = 접속매매) */
     public static String[] bidAskRecord(String stockCode) {
-        String[] f = new String[60];
+        String[] f = new String[63];
         Arrays.fill(f, "0");
         f[0] = stockCode;
         for (int i = 0; i < 20; i++) {

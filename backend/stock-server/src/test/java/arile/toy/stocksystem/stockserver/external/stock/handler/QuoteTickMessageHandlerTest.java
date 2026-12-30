@@ -6,11 +6,15 @@ import arile.toy.stocksystem.stockserver.external.stock.event.PriceLevel;
 import arile.toy.stocksystem.stockserver.external.stock.event.StockSummaryTickEvent;
 import arile.toy.stocksystem.stockserver.external.stock.event.publisher.RedisBidAskPriceEventPublisher;
 import arile.toy.stocksystem.stockserver.external.stock.event.publisher.RedisStockSummaryEventPublisher;
+import arile.toy.stocksystem.stockserver.external.stock.executor.StockTickExecutor;
 import arile.toy.stocksystem.stockserver.external.stock.message.BidAskPriceTickMessage;
 import arile.toy.stocksystem.stockserver.external.stock.message.StockSummaryTickMessage;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisBidAskPriceRepository;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisStockSummaryRepository;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
+import arile.toy.stocksystem.stockserver.trade.quote.QuoteBook;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -19,9 +23,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Arrays;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.*;
 
 @DisplayName("[Handler] 호가·요약·상태 메시지 처리 테스트")
@@ -34,11 +43,24 @@ class QuoteTickMessageHandlerTest {
 
         @Mock private RedisBidAskPriceEventPublisher publisher;
         @Mock private StockServerRedisBidAskPriceRepository repository;
+        @Mock private StockTradingState stockTradingState;
+        @Mock private StockTickExecutor stockTickExecutor;
+        private final QuoteBook quoteBook = new QuoteBook();
+        private BidAskPriceTickMessageHandler sut;
+
+        @BeforeEach
+        void setUp() {
+            // 레인 실행을 바로 실행으로 대체
+            lenient().doAnswer(inv -> {
+                inv.<Runnable>getArgument(1).run();
+                return null;
+            }).when(stockTickExecutor).execute(anyString(), any(Runnable.class));
+            sut = new BidAskPriceTickMessageHandler(publisher, repository, quoteBook, stockTradingState, stockTickExecutor);
+        }
 
         @DisplayName("매도·매수 10호가와 잔량, 총잔량을 파싱해 저장·발행한다")
         @Test
         void givenTick_whenHandling_thenParsesLevels() {
-            var sut = new BidAskPriceTickMessageHandler(publisher, repository);
 
             sut.handle(TickMessages.message("H0STASP0", TickMessages.bidAskRecord("005930")));
 
@@ -51,10 +73,49 @@ class QuoteTickMessageHandlerTest {
             then(publisher).should().publish(new BidAskPriceTickEvent("005930"));
         }
 
+        @DisplayName("최신 호가와 호가 시간 구분·기준가(예상 체결가 − 예상 체결 전일 대비)를 그 종목 레인에서 반영한다")
+        @Test
+        void givenAuctionQuote_whenHandling_thenUpdatesStateOnLane() {
+            String[] record = TickMessages.bidAskRecord("005930");
+            record[2] = "A";
+            record[47] = "176100";
+            record[50] = "-5000";
+
+            sut.handle(TickMessages.message("H0STASP0", record));
+
+            then(stockTickExecutor).should().execute(eq("005930"), any(Runnable.class));
+            then(stockTradingState).should().onQuote("005930", "A", 181_100);
+            assertThat(quoteBook.hasSnapshot("005930")).isTrue();
+        }
+
+        @DisplayName("예상 체결가가 0 이면 기준가 = −(예상 체결 전일 대비), 전일 대비가 비어 있으면 기준가 없음")
+        @Test
+        void quoteBasePrice() {
+            String[] noExpected = TickMessages.bidAskRecord("005930");
+            noExpected[50] = "-181100";
+            String[] blank = TickMessages.bidAskRecord("005930");
+            blank[50] = "";
+
+            assertThat(BidAskPriceTickMessageHandler.quoteBasePrice(noExpected, 0)).isEqualTo(181_100);
+            assertThat(BidAskPriceTickMessageHandler.quoteBasePrice(blank, 0)).isNull();
+            assertThat(BidAskPriceTickMessageHandler.quoteBasePrice(new String[10], 0)).isNull();
+        }
+
+        @DisplayName("필드 수를 레코드 수로 나눠 레코드 크기를 정한다 (60개 필드 레코드 두 건)")
+        @Test
+        void givenShortRecords_whenHandling_thenSplitsByCount() {
+            String[] a = Arrays.copyOf(TickMessages.bidAskRecord("005930"), 60);
+            String[] b = Arrays.copyOf(TickMessages.bidAskRecord("000660"), 60);
+
+            sut.handle(TickMessages.message("H0STASP0", a, b));
+
+            then(repository).should().save(argThat(m -> m.stockCode().equals("005930")));
+            then(repository).should().save(argThat(m -> m.stockCode().equals("000660")));
+        }
+
         @DisplayName("파싱할 수 없는 레코드는 건너뛰고 다음 레코드를 처리한다")
         @Test
         void givenInvalidRecord_whenHandling_thenSkipsIt() {
-            var sut = new BidAskPriceTickMessageHandler(publisher, repository);
             String[] invalid = TickMessages.bidAskRecord("005930");
             invalid[3] = "abc";
 
