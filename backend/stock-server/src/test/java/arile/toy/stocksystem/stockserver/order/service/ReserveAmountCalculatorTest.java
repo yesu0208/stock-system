@@ -14,27 +14,29 @@ class ReserveAmountCalculatorTest {
 
     private final ReserveAmountCalculator calculator = new ReserveAmountCalculator();
 
-    @DisplayName("수수료는 주문금액의 0.015%를 반올림한 값이다")
+    @DisplayName("수수료는 주문금액의 0.015%를 원 미만 절사한 값이다")
     @ParameterizedTest(name = "주문금액 {0} → 수수료 {1}")
     @CsvSource({
             "1000000, 150",
             "3333,    0",   // 0.49995 → 0
-            "3334,    1",   // 0.5001  → 1
+            "3334,    0",   // 0.5001  → 0 (반올림이면 1)
             "6667,    1",   // 1.00005 → 1
+            "13333,   1",   // 1.99995 → 1
             "1,       0"
     })
     void givenAmount_whenCalculatingFee_thenReturnsRoundedFee(long amount, long expected) {
         assertThat(calculator.calculateFee(amount)).isEqualTo(expected);
     }
 
-    @DisplayName("세금은 주문금액의 0.2%를 반올림한 값이다")
+    @DisplayName("세금은 주문금액의 0.2%를 원 미만 절사한 값이다")
     @ParameterizedTest(name = "주문금액 {0} → 세금 {1}")
     @CsvSource({
             "1000000, 2000",
             "284000,  568",
             "249,     0",   // 0.498 → 0
-            "251,     1",   // 0.502 → 1
-            "3333,    7"    // 6.666 → 7
+            "251,     0",   // 0.502 → 0 (반올림이면 1)
+            "500,     1",   // 1.0   → 1
+            "3333,    6"    // 6.666 → 6 (반올림이면 7)
     })
     void givenAmount_whenCalculatingTax_thenReturnsRoundedTax(long amount, long expected) {
         assertThat(calculator.calculateTax(amount)).isEqualTo(expected);

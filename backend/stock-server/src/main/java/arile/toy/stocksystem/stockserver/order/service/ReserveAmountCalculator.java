@@ -1,26 +1,21 @@
 package arile.toy.stocksystem.stockserver.order.service;
 
+import arile.toy.stocksystem.common.trade.TradingCosts;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import org.springframework.stereotype.Component;
 
+/**
+ * 요율·계산은 common TradingCosts 한 곳 (원 미만 절사, 정수 연산)
+ */
 @Component
 public class ReserveAmountCalculator {
 
-    private static final double FEE_RATE = 0.00015;
-    private static final double TAX_RATE = 0.0020;
-
     public long calculateFee(long amount) {
-        if (amount <= 0) {
-            return 0L;
-        }
-        return Math.round(amount * FEE_RATE);
+        return TradingCosts.fee(amount);
     }
 
     public long calculateTax(long amount) {
-        if (amount <= 0) {
-            return 0L;
-        }
-        return Math.round(amount * TAX_RATE);
+        return TradingCosts.sellTax(amount);
     }
 
     public long calculateReserveAmount(LeverageRatio leverageRatio, long orderAmount) {
