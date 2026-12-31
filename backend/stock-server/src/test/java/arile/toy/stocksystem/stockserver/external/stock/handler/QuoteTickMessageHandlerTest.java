@@ -12,7 +12,6 @@ import arile.toy.stocksystem.stockserver.external.stock.message.StockSummaryTick
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisBidAskPriceRepository;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisStockSummaryRepository;
 import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
-import arile.toy.stocksystem.stockserver.trade.quote.QuoteBook;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,7 +44,6 @@ class QuoteTickMessageHandlerTest {
         @Mock private StockServerRedisBidAskPriceRepository repository;
         @Mock private StockTradingState stockTradingState;
         @Mock private StockTickExecutor stockTickExecutor;
-        private final QuoteBook quoteBook = new QuoteBook();
         private BidAskPriceTickMessageHandler sut;
 
         @BeforeEach
@@ -55,7 +53,7 @@ class QuoteTickMessageHandlerTest {
                 inv.<Runnable>getArgument(1).run();
                 return null;
             }).when(stockTickExecutor).execute(anyString(), any(Runnable.class));
-            sut = new BidAskPriceTickMessageHandler(publisher, repository, quoteBook, stockTradingState, stockTickExecutor);
+            sut = new BidAskPriceTickMessageHandler(publisher, repository, stockTradingState, stockTickExecutor);
         }
 
         @DisplayName("매도·매수 10호가와 잔량, 총잔량을 파싱해 저장·발행한다")
@@ -73,7 +71,7 @@ class QuoteTickMessageHandlerTest {
             then(publisher).should().publish(new BidAskPriceTickEvent("005930"));
         }
 
-        @DisplayName("최신 호가와 호가 시간 구분·기준가(예상 체결가 − 예상 체결 전일 대비)를 그 종목 레인에서 반영한다")
+        @DisplayName("호가 시간 구분·기준가(예상 체결가 − 예상 체결 전일 대비)를 그 종목 레인에서 반영한다")
         @Test
         void givenAuctionQuote_whenHandling_thenUpdatesStateOnLane() {
             String[] record = TickMessages.bidAskRecord("005930");
@@ -85,7 +83,6 @@ class QuoteTickMessageHandlerTest {
 
             then(stockTickExecutor).should().execute(eq("005930"), any(Runnable.class));
             then(stockTradingState).should().onQuote("005930", "A", 181_100);
-            assertThat(quoteBook.hasSnapshot("005930")).isTrue();
         }
 
         @DisplayName("예상 체결가가 0 이면 기준가 = −(예상 체결 전일 대비), 전일 대비가 비어 있으면 기준가 없음")

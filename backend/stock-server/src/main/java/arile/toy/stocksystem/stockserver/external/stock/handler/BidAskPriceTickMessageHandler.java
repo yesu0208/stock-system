@@ -9,7 +9,6 @@ import arile.toy.stocksystem.stockserver.external.stock.message.TickMessageType;
 import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisBidAskPriceRepository;
 import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
-import arile.toy.stocksystem.stockserver.trade.quote.QuoteBook;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -23,7 +22,6 @@ public class BidAskPriceTickMessageHandler {
 
     private final RedisBidAskPriceEventPublisher redisBidAskPriceEventPublisher;
     private final StockServerRedisBidAskPriceRepository stockServerBidAskPriceRepository;
-    private final QuoteBook quoteBook;   // 등록 즉시 체결·대기 물량 계산용 최신 호가
     private final StockTradingState stockTradingState;   // 호가 시간 구분(동시호가·VI)·기준가
     private final StockTickExecutor stockTickExecutor;   // 체결 틱과 같은 레인에서 순서대로 반영
 
@@ -88,11 +86,9 @@ public class BidAskPriceTickMessageHandler {
 
                 String hourClassCode = field(fields, offset + HOUR_CLS_CODE);
                 Integer quoteBasePrice = quoteBasePrice(fields, offset);
-                // 최신 호가·거래 상태는 그 종목 레인에서 (체결 틱과 도착 순서대로, Redis 저장 실패와 무관)
-                stockTickExecutor.execute(stockCode, () -> {
-                    quoteBook.update(bidAskPriceTickMessage);
-                    stockTradingState.onQuote(stockCode, hourClassCode, quoteBasePrice);
-                });
+                // 거래 상태는 그 종목 레인에서 (체결 틱과 도착 순서대로, Redis 저장 실패와 무관)
+                stockTickExecutor.execute(stockCode,
+                        () -> stockTradingState.onQuote(stockCode, hourClassCode, quoteBasePrice));
                 stockServerBidAskPriceRepository.save(bidAskPriceTickMessage);
                 redisBidAskPriceEventPublisher.publish(
                         BidAskPriceTickEvent.fromMessage(bidAskPriceTickMessage));
