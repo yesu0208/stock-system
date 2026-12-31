@@ -2,6 +2,7 @@ package arile.toy.stocksystem.bffserver.config;
 
 import arile.toy.stocksystem.bffserver.external.stock.event.subscriber.RedisStockSummaryEventSubscriber;
 import arile.toy.stocksystem.bffserver.market.phase.*;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationBroadcaster;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,6 +24,7 @@ public class RedisSubscriberConfig {
     private final RedisGlobalMarketPhaseEventSubscriber redisGlobalMarketPhaseEventSubscriber;
     private final RedisInterestAppliedEventSubscriber redisInterestAppliedEventSubscriber;
     private final RedisRankUpdatedEventSubscriber redisRankUpdatedEventSubscriber;
+    private final WebSocketSessionRevocationBroadcaster webSocketSessionRevocationBroadcaster;
 
     @Bean
     public RedisMessageListenerContainer redisContainer() {
@@ -62,6 +64,12 @@ public class RedisSubscriberConfig {
         container.addMessageListener(
                 redisRankUpdatedEventSubscriber,
                 new ChannelTopic("account:rank-updated")
+        );
+
+        // 토큰 폐기 시 모든 인스턴스의 WebSocket 연결 끊기
+        container.addMessageListener(
+                webSocketSessionRevocationBroadcaster,
+                new ChannelTopic(WebSocketSessionRevocationBroadcaster.CHANNEL)
         );
 
         return container;
