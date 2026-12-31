@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.bffserver.stockinfo.scheduler;
 
+import arile.toy.stocksystem.bffserver.market.holiday.service.HolidayCalendar;
 import arile.toy.stocksystem.bffserver.stockinfo.client.NaverStockCrawlerClient;
 import arile.toy.stocksystem.bffserver.stockinfo.dto.MarketMainResponse;
 import arile.toy.stocksystem.bffserver.stockinfo.event.MarketMainRedisPublisher;
@@ -11,7 +12,10 @@ import org.mockito.InOrder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.BDDMockito.given;
@@ -40,7 +44,10 @@ class MarketIndexSchedulerTest {
         StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
         valueOps = mock(ValueOperations.class);
         doReturn(valueOps).when(redisTemplate).opsForValue();
-        scheduler = new MarketIndexScheduler(crawlerClient, redisTemplate, snapshotRepository, publisher);
+        // 평일 장 시간(한국 수요일 10:00)으로 고정 → 10초 주기(락 8초)
+        Clock clock = Clock.fixed(Instant.parse("2026-12-23T01:00:00Z"), ZoneOffset.UTC);
+        CrawlSchedulePolicy policy = new CrawlSchedulePolicy(mock(HolidayCalendar.class));
+        scheduler = new MarketIndexScheduler(crawlerClient, redisTemplate, policy, clock, snapshotRepository, publisher);
     }
 
     @Test

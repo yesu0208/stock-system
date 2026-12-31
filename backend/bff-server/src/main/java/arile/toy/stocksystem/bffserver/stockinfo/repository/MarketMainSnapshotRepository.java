@@ -15,7 +15,7 @@ import java.time.Duration;
 public class MarketMainSnapshotRepository {
 
     private static final String SNAPSHOT_KEY = "market:main:snapshot";
-    private static final Duration TTL = Duration.ofSeconds(30);
+    private static final Duration TTL = Duration.ofMinutes(10);   // 장 밖에는 5분마다 갱신 → 그보다 길게
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;

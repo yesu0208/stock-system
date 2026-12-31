@@ -15,7 +15,7 @@ import java.time.Duration;
 public class GlobalMarketSnapshotRepository {
 
     private static final String SNAPSHOT_KEY = "market:global:snapshot";
-    private static final Duration TTL = Duration.ofSeconds(30);
+    private static final Duration TTL = Duration.ofHours(2);   // 주말에는 1시간마다 갱신 → 그보다 길게
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
