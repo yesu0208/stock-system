@@ -24,6 +24,8 @@ import type { TradeResponse } from "../../types/trade";
 import type { TrailingStopResultResponse, TrailingStopCancelResultResponse } from "../../types/trailingStop";
 import type { OtocoResultResponse, OtocoCancelResultResponse } from "../../types/otoco";
 import { calculateFee, calculateSellCost } from "../../utils/fee";
+import { useTradingStatus } from "../hooks/useTradingStatus";
+import { useMarketPhase } from "../context/MarketPhaseContext";
 
 type MainTab = "buy" | "sell" | "cancel";
 type OrderType = "market" | "limit" | "conditional";
@@ -145,6 +147,8 @@ function LeverageBadge({ leverage }: { leverage: number }) {
         </span>
     );
 }
+
+const AFTER_MARKET_LIMIT_ONLY = "애프터마켓(16:00~20:00)에서는 지정가만 주문할 수 있습니다";
 
 const ORIGIN_LABEL: Record<string, string> = {
     OTOCO_ENTRY: "OTOCO 진입",
@@ -428,6 +432,13 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
     const { orderbook } = useStockOrderbook();   // 호가만 구독
 
+    const tradingStatus = useTradingStatus(selectedStock.code);   // 모의거래 가능·VI·거래 중단
+
+    // 애프터마켓(16:00~20:00)은 지정가만 (거래소와 같음, 서버도 시장가를 거절)
+    // 시장가를 고른 채 16시가 되면 주문 버튼이 막히고 이유를 보여 줌
+    const { phase } = useMarketPhase();
+    const marketOrderBlocked = phase === "AFTER";
+
     const { account } = useAccount();
 
     const { user } = useUser();
@@ -591,8 +602,14 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
     const quantityDisabledReason =
         quantity <= 0 ? "수량 입력 필요" : null;
 
-    const disabledTooltipText = leverageDisabledReason ?? quantityDisabledReason ?? "";
-    const isOrderDisabled = leverageDisabledReason !== null || quantityDisabledReason !== null;
+    // 서버가 주문을 받지 않는 종목·거래 중단 중이면 주문 버튼을 막음 (VI 중에는 접수는 됨)
+    const tradingDisabledReason =
+        tradingStatus && !tradingStatus.tradable ? "모의거래 미지원 종목" :
+            tradingStatus?.status === "HALTED" ? "거래 중단 중 (신규 주문 불가)" :
+                marketOrderBlocked && orderType === "market" ? AFTER_MARKET_LIMIT_ONLY : null;
+
+    const disabledTooltipText = tradingDisabledReason ?? leverageDisabledReason ?? quantityDisabledReason ?? "";
+    const isOrderDisabled = tradingDisabledReason !== null || leverageDisabledReason !== null || quantityDisabledReason !== null;
 
     const orderButton = (
         <button
@@ -606,12 +623,28 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
     return (
         <div className="trade-form">
+            {/* 거래 상태 표시 */}
+            {tradingStatus?.status === "VI" && (
+                <p className="trade-form__status trade-form__status--vi">
+                    VI 발동 중 · 잠시(약 2분) 체결이 멈춥니다. 주문은 접수됩니다.
+                </p>
+            )}
+            {tradingStatus?.status === "HALTED" && (
+                <p className="trade-form__status trade-form__status--halted">
+                    거래 중단 중 · 신규 주문을 받지 않습니다. 미체결 주문 취소는 가능합니다.
+                </p>
+            )}
+            {marketOrderBlocked && (
+                <p className="trade-form__status trade-form__status--info">{AFTER_MARKET_LIMIT_ONLY}</p>
+            )}
             <div className="form-row form-row--type">
                 <span className="form-label">주문구분</span>
                 <div className="type-group">
                     <button
                         className={`type-btn ${orderType === "market" ? `type-btn--active ${accentClass}` : ""}`}
                         onClick={() => setOrderType("market")}
+                        disabled={marketOrderBlocked}
+                        title={marketOrderBlocked ? AFTER_MARKET_LIMIT_ONLY : undefined}
                     >
                         시장가
                     </button>
