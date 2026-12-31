@@ -54,7 +54,7 @@ class NaverStockCrawlerEdgeCaseTest {
         respond("/api/domestic/detail/005930/detail",
                 "{\"itemcode\": \"005930\", \"comment1\": \"반도체\", \"manageStatusGb\": \"0\"}");
         respond("/api/domestic/detail/005930/sosok", "null");
-        respond("/api/domestic/detail/005930/traderInfo", "{\"sellQuant\": \"1\"}");
+        respond("/api/stockSecurity/items/v2/domestic/005930/broker-trades", "{\"tradingDateKst\": \"2026-09-24\"}");
 
         String result = json(client.getStockDetailExtra("005930"));
 

@@ -754,16 +754,23 @@ public class NaverStockCrawlerClient {
             String sameIndustryPer, String sameIndustryChangeRate
     ) {}
 
+    // 거래원 응답: ask = 매도, bid = 매수, net = 순매수
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record NaverTraderInfoResponse(
-            String sellQuant, String buyQuant, String quant,
-            List<NaverTraderItem> traderList
+    private record NaverBrokerTradesResponse(
+            String tradingDateKst,
+            NaverForeignEstimate foreignEstimate,
+            List<NaverBrokerItem> items
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record NaverTraderItem(
-            String traderNo, String nameKr, String display_name,
-            String sellQuant, String buyQuant, String quant
+    private record NaverForeignEstimate(
+            String askVolume, String bidVolume, String netVolume
+    ) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record NaverBrokerItem(
+            String brokerNo, String brokerName, String brokerDisplayName,
+            String askVolume, String bidVolume, String netVolume
     ) {}
 
     // 시장 구분(코스피·코스닥)은 거의 바뀌지 않음 → 하루 캐시 (상세 크롤이 5초마다 부르는 값)
@@ -811,12 +818,13 @@ public class NaverStockCrawlerClient {
         }
     }
 
-    private NaverTraderInfoResponse fetchTraderInfo(String code) {
+    // 네이버 증권 거래원 API
+    private NaverBrokerTradesResponse fetchTraderInfo(String code) {
         try {
             return stockApiClient.get()
-                    .uri("/api/domestic/detail/{code}/traderInfo", code)
+                    .uri("/api/stockSecurity/items/v2/domestic/{code}/broker-trades", code)
                     .retrieve()
-                    .body(NaverTraderInfoResponse.class);
+                    .body(NaverBrokerTradesResponse.class);
         } catch (RestClientException e) {
             log.warn("traderInfo 조회 실패. code={}", code);
             return null;
@@ -852,7 +860,7 @@ public class NaverStockCrawlerClient {
 
         NaverStockDetailResponse d = fetchDetail(code);
         String market = fetchSosok(code);
-        NaverTraderInfoResponse trader = fetchTraderInfo(code);
+        NaverBrokerTradesResponse trader = fetchTraderInfo(code);
 
         String companySummary = String.join("\n",
                 Stream.of(d.comment1(), d.comment2(), d.comment3())
@@ -892,40 +900,46 @@ public class NaverStockCrawlerClient {
         return "관리종목";
     }
 
-    private List<BrokerTradeInfo> mapBrokerTrades(NaverTraderInfoResponse trader) {
-        if (trader == null || trader.traderList() == null) return new ArrayList<>();
+    // 매도(askVolume)·매수(bidVolume) 상위 5개 거래원
+    private List<BrokerTradeInfo> mapBrokerTrades(NaverBrokerTradesResponse trader) {
+        if (trader == null || trader.items() == null) return new ArrayList<>();
 
-        List<NaverTraderItem> sellTop = trader.traderList().stream()
-                .sorted((a, b) -> Long.compare(parseLongSafely(b.sellQuant()), parseLongSafely(a.sellQuant())))
+        List<NaverBrokerItem> sellTop = trader.items().stream()
+                .sorted((a, b) -> Long.compare(parseLongSafely(b.askVolume()), parseLongSafely(a.askVolume())))
                 .limit(5).toList();
 
-        List<NaverTraderItem> buyTop = trader.traderList().stream()
-                .sorted((a, b) -> Long.compare(parseLongSafely(b.buyQuant()), parseLongSafely(a.buyQuant())))
+        List<NaverBrokerItem> buyTop = trader.items().stream()
+                .sorted((a, b) -> Long.compare(parseLongSafely(b.bidVolume()), parseLongSafely(a.bidVolume())))
                 .limit(5).toList();
 
         List<BrokerTradeInfo> result = new ArrayList<>();
         for (int i = 0; i < sellTop.size(); i++) {
-            NaverTraderItem s = sellTop.get(i);
-            NaverTraderItem b = buyTop.get(i);
+            NaverBrokerItem s = sellTop.get(i);
+            NaverBrokerItem b = buyTop.get(i);
 
             result.add(new BrokerTradeInfo(
-                    s.display_name(),
-                    formatComma(s.sellQuant()),
-                    b.display_name(),
-                    formatComma(b.buyQuant())
+                    s.brokerDisplayName(),
+                    formatComma(s.askVolume()),
+                    b.brokerDisplayName(),
+                    formatComma(b.bidVolume())
             ));
         }
         return result;
     }
 
-    private ForeignBrokerSummary mapForeignBrokerSummary(NaverTraderInfoResponse trader) {
+    // 외국계 합계는 네이버의 추정치(foreignEstimate)
+    private ForeignBrokerSummary mapForeignBrokerSummary(NaverBrokerTradesResponse trader) {
         if (trader == null) return null;
+
+        NaverForeignEstimate estimate = trader.foreignEstimate() != null
+                ? trader.foreignEstimate()
+                : new NaverForeignEstimate(null, null, null);
 
         return new ForeignBrokerSummary(
                 "외국계 합계",
-                formatComma(trader.sellQuant()),
-                formatSignedComma(trader.quant()),
-                formatComma(trader.buyQuant())
+                formatComma(estimate.askVolume()),
+                formatSignedComma(estimate.netVolume()),
+                formatComma(estimate.bidVolume())
         );
     }
 

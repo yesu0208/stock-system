@@ -147,11 +147,13 @@ class NaverStockCrawlerClientTest {
         void detailExtra() throws Exception {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
             respond("/api/domestic/detail/005930/sosok", "{\"sosok\": \"KOSPI\"}");
-            respond("/api/domestic/detail/005930/traderInfo", """
-                    {"sellQuant": "1000", "buyQuant": "3000", "quant": "-2000",
-                     "traderList": [
-                       {"display_name": "A증권", "sellQuant": "500", "buyQuant": "100"},
-                       {"display_name": "B증권", "sellQuant": "100", "buyQuant": "900"}]}
+            // 거래원 응답: ask = 매도, bid = 매수
+            respond("/api/stockSecurity/items/v2/domestic/005930/broker-trades", """
+                    {"tradingDateKst": "2026-09-24",
+                     "foreignEstimate": {"askVolume": "1000", "bidVolume": "3000", "netVolume": "-2000"},
+                     "items": [
+                       {"brokerDisplayName": "A증권", "askVolume": "500", "bidVolume": "100"},
+                       {"brokerDisplayName": "B증권", "askVolume": "100", "bidVolume": "900"}]}
                     """);
 
             String result = json(client.getStockDetailExtra("005930"));
@@ -165,7 +167,7 @@ class NaverStockCrawlerClientTest {
         void detailExtra_traderFails() throws Exception {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
             respond("/api/domestic/detail/005930/sosok", "{\"sosok\": \"KOSPI\"}");
-            fail("/api/domestic/detail/005930/traderInfo");
+            fail("/api/stockSecurity/items/v2/domestic/005930/broker-trades");
 
             assertThat(json(client.getStockDetailExtra("005930")))
                     .contains("\"투자경고\"")
