@@ -23,21 +23,31 @@ class OrderEntityTest {
             assertThat(order.getRemainingReservedFee()).isZero();
         }
 
-        @DisplayName("부분 체결은 수량 비율만큼 반올림해 소진하고, 여러 번 나눠 체결해도 합계가 예약액과 같다")
+        // 수량 비율로 반올림해 나누면 체결별 실제 수수료 합이 예약을 넘을 수 있음 → 내림으로 나눔
+        @DisplayName("부분 체결은 내림(주문가 × 체결수량 × 요율)만큼 소진하고, 마지막 체결이 남은 예약 전부 → 합계가 예약액과 같다")
         @Test
         void givenPartialFills_whenConsuming_thenSumsToReserved() {
-            OrderEntity order = order(10, 105L, null);
+            OrderEntity order = order(10, 105L, null);   // 70,000원 × 10주 → 예약 수수료 105
 
-            long first = order.consumeReservedFee(3);   // 105 × 3/10 = 31.5 → 32
+            long first = order.consumeReservedFee(3);   // 내림(210,000 × 0.015%) = 내림(31.5) = 31
             order.setRemainingQuantity(7);
-            long second = order.consumeReservedFee(3);  // 73 × 3/7 = 31.28 → 31
+            long second = order.consumeReservedFee(3);  // 31
             order.setRemainingQuantity(4);
-            long last = order.consumeReservedFee(4);    // 남은 42 전부
+            long last = order.consumeReservedFee(4);    // 남은 43 전부 (≥ 내림(280,000 × 0.015%) = 42)
 
-            assertThat(first).isEqualTo(32L);
+            assertThat(first).isEqualTo(31L);
             assertThat(second).isEqualTo(31L);
-            assertThat(last).isEqualTo(42L);
+            assertThat(last).isEqualTo(43L);
             assertThat(first + second + last).isEqualTo(105L);
+            assertThat(order.getRemainingReservedFee()).isZero();
+        }
+
+        @DisplayName("남은 예약이 계산값보다 적으면 남은 예약까지만 소진한다")
+        @Test
+        void givenSmallRemaining_whenConsuming_thenCapsAtRemaining() {
+            OrderEntity order = order(10, 30L, null);
+
+            assertThat(order.consumeReservedFee(3)).isEqualTo(30L);
             assertThat(order.getRemainingReservedFee()).isZero();
         }
 
