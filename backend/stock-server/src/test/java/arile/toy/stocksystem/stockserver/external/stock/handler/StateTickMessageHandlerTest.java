@@ -1,9 +1,13 @@
 package arile.toy.stocksystem.stockserver.external.stock.handler;
 
+import arile.toy.stocksystem.stockserver.external.stock.event.ApprovalKeyRejectedEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
+import org.springframework.context.ApplicationEventPublisher;
 
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
@@ -49,5 +53,20 @@ class StateTickMessageHandlerTest {
     @ValueSource(strings = "not-json")
     void givenInvalidJson_whenHandling_thenCatches(String message) {
         assertThatNoException().isThrownBy(() -> sut.handle(message));
+    }
+
+    @DisplayName("승인키 거절 응답이면 승인키 거절 이벤트를 발행한다 (다른 오류·성공은 발행하지 않음)")
+    @Test
+    void givenApprovalRejected_whenHandling_thenPublishesEvent() {
+        var publisher = Mockito.mock(ApplicationEventPublisher.class);
+        var handler = new StateTickMessageHandler(new ObjectMapper());
+        handler.setEventPublisher(publisher);
+
+        handler.handle("{\"header\":{\"tr_id\":\"H0STCNT0\"},\"body\":{\"rt_cd\":\"1\",\"msg_cd\":\"OPSP0011\",\"msg1\":\"invalid approval : NOT FOUND\"}}");
+        handler.handle("{\"body\":{\"rt_cd\":\"1\",\"msg_cd\":\"OPSP8996\",\"msg1\":\"ALREADY IN USE appkey\"}}");
+        handler.handle("{\"body\":{\"rt_cd\":\"0\",\"msg1\":\"SUBSCRIBE SUCCESS\"}}");
+
+        Mockito.verify(publisher, Mockito.times(1)).publishEvent(
+                new ApprovalKeyRejectedEvent("invalid approval : NOT FOUND"));
     }
 }

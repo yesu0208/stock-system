@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.stockserver.external.stock.checker;
 
 import arile.toy.stocksystem.stockserver.external.stock.approvalkey.ApprovalKeyService;
+import arile.toy.stocksystem.stockserver.external.stock.event.ApprovalKeyRejectedEvent;
 import arile.toy.stocksystem.stockserver.external.stock.listener.ExternalStockWebSocketClient;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
 import arile.toy.stocksystem.stockserver.market.phase.GlobalMarketPhasePublisher;
@@ -15,9 +16,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.*;
 
@@ -43,7 +48,7 @@ class ExternalStockWebSocketOrchestratorTest {
         void givenMarketOpen_whenReady_thenConnectsAndSubscribes() {
             given(marketTimeChecker.isMarketOpenNow()).willReturn(true);
             given(marketTimeChecker.resolvePhase()).willReturn(StockServerMarketPhase.OPEN);
-            given(approvalKeyService.issueApprovalKey()).willReturn("key");
+            given(approvalKeyService.getApprovalKey()).willReturn("key");
             given(stockProperties.getOpen()).willReturn(List.of("005930", "000660"));
 
             sut.onApplicationReady();
@@ -61,7 +66,7 @@ class ExternalStockWebSocketOrchestratorTest {
         void givenConnectFails_whenReady_thenStillPublishes() {
             given(marketTimeChecker.isMarketOpenNow()).willReturn(true);
             given(marketTimeChecker.resolvePhase()).willReturn(StockServerMarketPhase.OPEN);
-            given(approvalKeyService.issueApprovalKey()).willThrow(new IllegalStateException("api down"));
+            given(approvalKeyService.getApprovalKey()).willThrow(new IllegalStateException("api down"));
 
             assertThatNoException().isThrownBy(() -> sut.onApplicationReady());
 
@@ -109,7 +114,7 @@ class ExternalStockWebSocketOrchestratorTest {
         void givenDisconnected_whenPreConnecting_thenConnectsWithoutPhaseChange() {
             given(marketTimeChecker.isTodayHoliday()).willReturn(false);
             given(externalStockWebSocketClient.isConnected()).willReturn(false);
-            given(approvalKeyService.issueApprovalKey()).willReturn("key");
+            given(approvalKeyService.getApprovalKey()).willReturn("key");
             given(stockProperties.getOpen()).willReturn(List.of("005930"));
 
             sut.preConnectBeforeMorningCall();
@@ -136,7 +141,7 @@ class ExternalStockWebSocketOrchestratorTest {
         @Test
         void givenConnectFails_whenPhaseStarts_thenStillOpensPhase() {
             given(marketTimeChecker.isTodayHoliday()).willReturn(false);
-            given(approvalKeyService.issueApprovalKey()).willThrow(new IllegalStateException("api down"));
+            given(approvalKeyService.getApprovalKey()).willThrow(new IllegalStateException("api down"));
 
             sut.connectAtMorningCall();
             sut.openAfterMarket();
@@ -203,7 +208,7 @@ class ExternalStockWebSocketOrchestratorTest {
         void givenDisconnected_whenChecking_thenReconnects() {
             given(marketTimeChecker.shouldMaintainConnection()).willReturn(true);
             given(externalStockWebSocketClient.isConnected()).willReturn(false);
-            given(approvalKeyService.issueApprovalKey()).willReturn("key");
+            given(approvalKeyService.getApprovalKey()).willReturn("key");
             given(stockProperties.getOpen()).willReturn(List.of("005930"));
 
             sut.reconnectIfDisconnected();
@@ -211,6 +216,62 @@ class ExternalStockWebSocketOrchestratorTest {
             then(externalStockWebSocketClient).should().connect("key");
             then(externalStockWebSocketClient).should().subscribe("005930");
             then(marketPhaseService).should().setScheduledMarkets();
+        }
+    }
+
+    @Nested
+    @DisplayName("재연결 백오프·승인키 재발급")
+    class Backoff {
+
+        private void at(long secondsAfterStart) {
+            sut.clock = Clock.fixed(Instant.parse("2026-12-24T01:00:00Z").plusSeconds(secondsAfterStart), ZoneOffset.UTC);
+        }
+
+        @DisplayName("연결이 실패할 때마다 5초 → 10초 → 20초 기다리고, 3번 연속 실패하면 승인키를 버린다. 성공하면 처음으로")
+        @Test
+        void givenRepeatedFailures_thenBacksOffAndInvalidatesKey() {
+            given(marketTimeChecker.shouldMaintainConnection()).willReturn(true);
+            given(externalStockWebSocketClient.isConnected()).willReturn(false);
+            given(approvalKeyService.getApprovalKey()).willReturn("key");
+            willThrow(new IllegalStateException("refused")).given(externalStockWebSocketClient).connect("key");
+
+            at(0);
+            assertThatThrownBy(() -> sut.reconnectIfDisconnected()).isInstanceOf(IllegalStateException.class);
+            at(4);
+            sut.reconnectIfDisconnected();                       // 백오프 중 → 시도 안 함
+            then(externalStockWebSocketClient).should(times(1)).connect("key");
+
+            at(5);
+            assertThatThrownBy(() -> sut.reconnectIfDisconnected()).isInstanceOf(IllegalStateException.class);   // 2번째
+            at(14);
+            sut.reconnectIfDisconnected();
+            then(externalStockWebSocketClient).should(times(2)).connect("key");
+            then(approvalKeyService).should(never()).invalidate();
+
+            at(15);
+            assertThatThrownBy(() -> sut.reconnectIfDisconnected()).isInstanceOf(IllegalStateException.class);   // 3번째
+            then(approvalKeyService).should(times(1)).invalidate();
+
+            willDoNothing().given(externalStockWebSocketClient).connect("key");
+            given(stockProperties.getOpen()).willReturn(List.of("005930"));
+            at(35);
+            sut.reconnectIfDisconnected();                       // 성공 → 백오프 초기화
+            then(externalStockWebSocketClient).should(times(4)).connect("key");
+            then(externalStockWebSocketClient).should().subscribe("005930");
+
+            willThrow(new IllegalStateException("refused")).given(externalStockWebSocketClient).connect("key");
+            at(36);
+            assertThatThrownBy(() -> sut.reconnectIfDisconnected()).isInstanceOf(IllegalStateException.class);   // 다시 1번째
+            then(approvalKeyService).should(times(1)).invalidate();
+        }
+
+        @DisplayName("KIS 가 승인키를 거절하면 키를 버리고 연결을 끊는다 (재연결 때 새 키 발급)")
+        @Test
+        void whenApprovalKeyRejected_thenInvalidatesAndDisconnects() {
+            sut.onApprovalKeyRejected(new ApprovalKeyRejectedEvent("invalid approval : NOT FOUND"));
+
+            then(approvalKeyService).should().invalidate();
+            then(externalStockWebSocketClient).should().disconnect();
         }
     }
 }
