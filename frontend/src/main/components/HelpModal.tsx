@@ -186,7 +186,7 @@ const CONTENT: Record<TabId, { title: string; sections: { heading: string; items
                 heading: "주문 유형",
                 items: [
                     "지정가: 원하는 가격을 직접 입력해 주문합니다.",
-                    "시장가: 현재 시장 가격으로 즉시 체결됩니다.",
+                    "시장가: 지금 호가창의 상대편 최우선 호가 가격으로 주문합니다. 바로 체결되지 않은 수량은 그 가격에 대기합니다.",
                 ],
             },
             {
