@@ -104,7 +104,10 @@ class UserControllerTest {
                 "아이디 3자            | {\"username\": \"abc\", \"nickname\": \"닉네임\", \"password\": \"password1!\"}",
                 "닉네임 특수문자       | {\"username\": \"user1\", \"nickname\": \"닉네임!\", \"password\": \"password1!\"}",
                 "비밀번호 7자          | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"pass1!a\"}",
-                "비밀번호 특수문자 없음 | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"password1\"}"
+                "비밀번호 특수문자 없음 | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"password1\"}",
+                "비밀번호 21자         | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"password1!password1!a\"}",
+                "비밀번호 대문자       | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"Password1!\"}",
+                "비밀번호 그 밖의 기호 | {\"username\": \"user1\", \"nickname\": \"닉네임\", \"password\": \"password1!-\"}"
         })
         @DisplayName("POST /users: 입력 규칙을 어기면 400을 반환하고 가입하지 않는다")
         void signUp_invalid(String description, String body) throws Exception {
@@ -134,6 +137,17 @@ class UserControllerTest {
                             """))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.accessToken").value("access"));
+        }
+
+        @Test
+        @DisplayName("POST /users/authenticate: 비밀번호가 20자를 넘으면 400을 반환하고 인증하지 않는다")
+        void authenticate_tooLongPassword() throws Exception {
+            mockMvc.perform(post(BASE + "/authenticate").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"username": "user1", "password": "password1!password1!a"}
+                            """))
+                    .andExpect(status().isBadRequest());
+
+            verifyNoInteractions(userService);
         }
 
         @Test
@@ -294,6 +308,23 @@ class UserControllerTest {
 
             // 다른 기기 토큰은 폐기되고, 이 브라우저에만 새 리프레시 토큰을 발급
             verify(userService).reissueRefreshToken(eq("user1"), any());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @CsvSource(delimiter = '|', value = {
+                "7자          | newp1!a",
+                "21자         | newpass1!newpass1!abc",
+                "대문자       | Newpass1!!",
+                "그 밖의 기호 | newpass1!-"
+        })
+        @DisplayName("PATCH /users/password: 새 비밀번호가 규칙을 어기면 400을 반환하고 바꾸지 않는다")
+        void changePassword_invalid(String description, String newPassword) throws Exception {
+            mockMvc.perform(patch(BASE + "/password").with(user("user1"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"currentPassword\": \"password1!\", \"newPassword\": \"" + newPassword + "\"}"))
+                    .andExpect(status().isBadRequest());
+
+            verifyNoInteractions(userService);
         }
 
         @Test
