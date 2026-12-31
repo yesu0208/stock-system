@@ -20,6 +20,9 @@ public interface LeveragePositionRepository extends JpaRepository<LeveragePositi
 
     List<LeveragePositionEntity> findByUsername(String username);
 
+    /** 계좌 초기화 */
+    void deleteByUsername(String username);
+
     /** 마진콜/이자 배치가 전체를 순회할 때 사용 */
     List<LeveragePositionEntity> findAll();
 

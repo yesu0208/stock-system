@@ -11,4 +11,7 @@ import java.util.Optional;
 public interface UserStockRepository extends JpaRepository<UserStockEntity, Long> {
     Optional<UserStockEntity> findByUsernameAndStockCode(String username, String stockCode);
     List<UserStockEntity> findByUsername(String username);
+
+    /** 계좌 초기화 */
+    void deleteByUsername(String username);
 }

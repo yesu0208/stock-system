@@ -13,5 +13,7 @@ public enum LedgerRefType {
     /** 신용(레버리지) 이자 (−) */
     INTEREST,
     /** 강제 청산 대금 − 대출 상환 (±) */
-    LIQUIDATION
+    LIQUIDATION,
+    /** 계좌 초기화: 초기 자금 − 초기화 직전 잔고 (±) */
+    RESET
 }
