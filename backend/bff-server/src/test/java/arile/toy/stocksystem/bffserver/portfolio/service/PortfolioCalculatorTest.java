@@ -88,12 +88,13 @@ class PortfolioCalculatorTest {
         }
 
         @Test
-        @DisplayName("총자산은 현금 + 현물 평가금액 + 레버리지 평가금액(대출금 미차감)이고, 현금 비중을 계산한다")
+        // 순자산 기준: 현금 120만 + 현물 120만 + (레버리지 평가 160만 − 대출 67.5만) = 332.5만
+        @DisplayName("총자산은 현금 + 현물 평가금액 + (레버리지 평가금액 − 대출금)이고, 현금 비중을 계산한다")
         void totals() {
             assertThat(response.username()).isEqualTo(USERNAME);
             assertThat(response.cashValue()).isEqualTo(1_200_000L);
-            assertThat(response.totalAssetValue()).isEqualTo(4_000_000L);
-            assertThat(response.cashRatio()).isCloseTo(30.0, within(1e-9));
+            assertThat(response.totalAssetValue()).isEqualTo(3_325_000L);
+            assertThat(response.cashRatio()).isCloseTo(1_200_000 * 100.0 / 3_325_000, within(1e-9));
         }
 
         @Test
@@ -102,14 +103,15 @@ class PortfolioCalculatorTest {
             assertThat(response.sectors()).extracting(PortfolioSectorItem::sector)
                     .containsExactly(SEMICONDUCTOR, SectorRegistry.UNCLASSIFIED_SECTOR);
 
+            // 반도체 = 삼성 (80만 + 40만 − 17.5만) + 하이닉스 (120만 − 50만) = 172.5만
             PortfolioSectorItem semiconductor = response.sectors().get(0);
-            assertThat(semiconductor.evaluationAmount()).isEqualTo(2_400_000L);
-            assertThat(semiconductor.ratioInTotal()).isCloseTo(60.0, within(1e-9));
+            assertThat(semiconductor.evaluationAmount()).isEqualTo(1_725_000L);
+            assertThat(semiconductor.ratioInTotal()).isCloseTo(1_725_000 * 100.0 / 3_325_000, within(1e-9));
             assertThat(semiconductor.stocks()).hasSize(2);
 
             PortfolioSectorItem unclassified = response.sectors().get(1);
             assertThat(unclassified.evaluationAmount()).isEqualTo(400_000L);
-            assertThat(unclassified.ratioInTotal()).isCloseTo(10.0, within(1e-9));
+            assertThat(unclassified.ratioInTotal()).isCloseTo(400_000 * 100.0 / 3_325_000, within(1e-9));
         }
 
         @Test
@@ -118,10 +120,10 @@ class PortfolioCalculatorTest {
             PortfolioStockItem item = stockOf(response.sectors().get(0), "005930");
 
             assertThat(item.spotAmount()).isEqualTo(800_000L);
-            assertThat(item.leverageAmount()).isEqualTo(400_000L);
-            assertThat(item.totalAmount()).isEqualTo(1_200_000L);
-            assertThat(item.ratioInSector()).isCloseTo(50.0, within(1e-9));
-            assertThat(item.ratioInTotal()).isCloseTo(30.0, within(1e-9));
+            assertThat(item.leverageAmount()).isEqualTo(400_000L);           // 레버리지 평가금액은 그대로 표시
+            assertThat(item.totalAmount()).isEqualTo(1_025_000L);            // 비중 기준은 대출 차감
+            assertThat(item.ratioInSector()).isCloseTo(1_025_000 * 100.0 / 1_725_000, within(1e-9));
+            assertThat(item.ratioInTotal()).isCloseTo(1_025_000 * 100.0 / 3_325_000, within(1e-9));
 
             assertThat(item.spotBuyAmount()).isEqualTo(700_000L);
             assertThat(item.spotProfitAmount()).isEqualTo(98_175L);
