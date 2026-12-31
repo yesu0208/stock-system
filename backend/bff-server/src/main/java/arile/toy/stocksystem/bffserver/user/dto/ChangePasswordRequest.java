@@ -5,14 +5,14 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record ChangePasswordRequest(
-        @NotEmpty @Size(max = 72) String currentPassword,   // 현재 비밀번호는 로그인과 같은 상한(72자)
+        @NotEmpty @Size(max = 20) String currentPassword,   // 현재 비밀번호는 로그인과 같은 상한(20자)
 
-        // 최대 64자·ASCII 만 (BCrypt 72바이트 제한)
+        // 화면(utils/passwordRule.ts)과 같은 규칙: 8~20자, 영어 소문자·숫자·특수문자(!@#$%^&*)만, 세 가지 모두 포함
         @NotEmpty
-        @Size(min = 8, max = 64, message = "비밀번호는 8~64자여야 합니다")
+        @Size(min = 8, max = 20, message = "비밀번호는 8~20자여야 합니다")
         @Pattern(
-                regexp = "^(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%^&*])[\\x21-\\x7E]+$",
-                message = "비밀번호는 소문자, 숫자, 특수문자(!@#$%^&*)를 모두 포함한 영문·숫자·기호(공백·한글 제외)여야 합니다"
+                regexp = "^(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%^&*])[a-z0-9!@#$%^&*]+$",
+                message = "비밀번호는 영어 소문자, 숫자, 특수문자(!@#$%^&*)만 쓰고 세 가지를 모두 포함해야 합니다"
         )
         String newPassword
 ) {
