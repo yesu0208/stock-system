@@ -3,6 +3,7 @@
 # 부하 테스트: docker-compose.loadtest.yml 을 함께 지정 (loadtest/k6/order-intake.js 상단 참고)
 # Prometheus: http://localhost:9090
 # Grafana   : http://localhost:3000 (admin / GRAFANA_ADMIN_PASSWORD, 기본값 admin)
+# Alertmanager: http://localhost:9093 (Slack 웹훅: ALERT_SLACK_WEBHOOK_URL)
 # MySQL 수집기 계정: deploy/mysql/create-service-users.sh 가 MYSQL_EXPORTER_PASSWORD 로 exporter 계정을 만듦
 
 services:
@@ -14,9 +15,26 @@ services:
       - --web.enable-remote-write-receiver   # k6 결과를 Prometheus 로 받기 위함
     volumes:
       - ./deploy/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/prometheus/rules:/etc/prometheus/rules:ro   # 알림 규칙
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
+    networks:
+      - internal
+
+  # 알림 → Slack (웹훅 URL 은 파일로만 읽을 수 있어 기동 때 환경 변수를 파일로 씀)
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - printf '%s' "$$ALERT_SLACK_WEBHOOK_URL" > /tmp/slack_webhook_url && exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+    environment:
+      ALERT_SLACK_WEBHOOK_URL: ${ALERT_SLACK_WEBHOOK_URL:-}
+    volumes:
+      - ./deploy/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
     networks:
       - internal
 

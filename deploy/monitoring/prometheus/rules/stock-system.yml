@@ -1,0 +1,120 @@
+# 장애 알림 규칙 (Alertmanager → Slack)
+# 지표 이름은 Micrometer → Prometheus 변환 규칙을 따름 (점 → 밑줄, 카운터는 _total, 타이머는 _seconds_*)
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="stock-system"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.group }} 응답 없음"
+          description: "/actuator/prometheus 수집이 1분 넘게 실패했습니다."
+
+      - alert: HighServerErrorRate
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{job="stock-system", status=~"5.."}[5m]))
+            / sum by (service) (rate(http_server_requests_seconds_count{job="stock-system"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} 5xx 비율 {{ $value | humanizePercentage }}"
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis 응답 없음 (계좌 잔고·스트림 전체 영향)"
+
+      - alert: MySqlDown
+        expr: mysql_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "MySQL 응답 없음"
+
+  - name: capacity
+    rules:
+      - alert: RedisMemoryHigh
+        # noeviction 이라 가득 차면 쓰기(주문·예약)가 실패함
+        expr: redis_memory_max_bytes > 0 and redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis 메모리 {{ $value | humanizePercentage }} 사용 (maxmemory 대비)"
+
+      - alert: DiskUsageHigh
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "디스크 {{ $labels.mountpoint }} {{ $value | humanizePercentage }} 사용"
+
+  - name: pipeline
+    rules:
+      - alert: StreamConsumerLagging
+        # 스트림에 들어온 뒤 처리 시작까지 기다린 최대 시간 (RedisStreamConsumerSupport stream.consume.wait)
+        expr: max by (service, stream) (stream_consume_wait_seconds_max) > 10
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} 스트림 {{ $labels.stream }} 처리 지연 {{ $value | humanizeDuration }}"
+
+      - alert: StreamDlqIncreased
+        expr: sum by (service, stream) (increase(stream_dlq_moved_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} DLQ 로 옮겨진 레코드 {{ $value }}건 (10분)"
+
+      - alert: TradeOutboxBacklog
+        expr: max by (type) (outbox_pending) > 500
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "outbox({{ $labels.type }}) 대기 {{ $value }}건"
+
+      - alert: AccountCommandFailed
+        expr: max(outbox_failed{type="account_command"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "재시도 한도를 넘긴 계좌 명령 {{ $value }}건 (환불·정산 수동 확인 필요)"
+
+      - alert: StreamConsumerLag
+        # 그룹에 아직 넘겨주지 않은 레코드 수 (StreamTrimJob 이 5분마다 기록하는 redis.stream.lag)
+        expr: max by (stream) (redis_stream_lag) > 10000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "스트림 {{ $labels.stream }} 에 처리 대기 레코드 {{ $value }}건"
+          description: "소비자가 멈췄거나 느립니다. 비상 상한(20만 건)에 닿으면 처리 전 레코드를 잘라 냅니다."
+
+      - alert: StreamEmergencyTrim
+        expr: sum by (stream) (increase(redis_stream_emergency_trimmed_total[10m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "스트림 {{ $labels.stream }} 비상 절단: 처리 전 레코드 {{ $value }}건 삭제"
+          description: "Redis 메모리를 지키려고 비상 상한을 넘긴 레코드를 지웠습니다. 해당 주문·체결을 확인하세요."
+
+      - alert: TickExecutorBackpressure
+        expr: max by (group) (tick_executor_queue_size) > 5000 or sum by (group) (increase(tick_executor_backpressure_total[5m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "체결 틱 처리 대기열 적체 (stock-server {{ $labels.group }})"
+
+  - name: trading
+    rules:
+      - alert: MarketFeedStale
+        expr: max by (group) (trading_halt_feed_stale) == 1
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "시세 수신 멈춤(정규장·애프터마켓) → 신규 주문 차단 중 (stock-server {{ $labels.group }})"
+
+      - alert: SettlementMismatch
+        expr: sum(increase(account_settlement_mismatch_total[1h])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "장 마감 정산에서 Redis·DB 불일치 {{ $value }}건 → 원장 대사 확인"
