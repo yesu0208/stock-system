@@ -18,7 +18,8 @@ import java.util.Optional;
  * 주문 사전 점검 (증권사·거래소의 pre-trade check)
  * 사용자 주문·자동주문·트레일링 스탑·OTOCO 등록 때 stock-server 가 최종으로 확인 (bff 는 1차 검사만)
  *
- * 순서: 거래 차단 → 애프터마켓 시장가 → 수량·금액 상한 → 호가 단위·가격제한폭 / 시장가 가격 결정
+ * 순서: 거래 차단 → 애프터마켓 시장가 → 수량·금액 상한 → 호가 단위·가격제한폭
+ * 시장가는 화면이 보낸 상대편 최우선 호가 가격의 지정가로 받으므로 지정가와 같은 기준으로 점검
  */
 @Slf4j
 @Service
@@ -44,9 +45,8 @@ public class PreTradeCheckService {
 
     /**
      * 점검 결과
-     * 시장가는 매수 예약금을 최악의 가격(상한가)으로 잡고, 실제 체결가와의 차액은 체결 때 account-server 가 환급
      * @param errorCode   거절 사유 (통과면 null)
-     * @param orderPrice  등록할 주문 가격: 지정가는 그대로, 시장가는 매수=상한가·매도=하한가
+     * @param orderPrice  점검을 통과한 주문 가격
      */
     public record Result(OrderErrorCode errorCode, Integer orderPrice) {
 
@@ -94,29 +94,17 @@ public class PreTradeCheckService {
             return Result.reject(OrderErrorCode.QUANTITY_LIMIT_EXCEEDED);
         }
 
+        if (price == null || !KrxPriceRules.isOnTick(price)) {
+            return Result.reject(OrderErrorCode.INVALID_TICK_SIZE);
+        }
         Optional<Integer> basePrice = basePriceResolver.resolve(stockCode);
-
-        int orderPrice;
-        if (market) {
-            if (basePrice.isEmpty()) {
-                return Result.reject(OrderErrorCode.PRICE_UNAVAILABLE);
-            }
-            orderPrice = orderType == OrderType.BUY
-                    ? KrxPriceRules.upperLimit(basePrice.get())
-                    : KrxPriceRules.lowerLimit(basePrice.get());
-        } else {
-            if (price == null || !KrxPriceRules.isOnTick(price)) {
-                return Result.reject(OrderErrorCode.INVALID_TICK_SIZE);
-            }
-            if (basePrice.isPresent() && !KrxPriceRules.withinLimits(price, basePrice.get())) {
-                return Result.reject(OrderErrorCode.PRICE_OUT_OF_RANGE);
-            }
-            orderPrice = price;
+        if (basePrice.isPresent() && !KrxPriceRules.withinLimits(price, basePrice.get())) {
+            return Result.reject(OrderErrorCode.PRICE_OUT_OF_RANGE);
         }
 
-        if ((long) orderPrice * quantity > maxAmount) {
+        if ((long) price * quantity > maxAmount) {
             return Result.reject(OrderErrorCode.AMOUNT_LIMIT_EXCEEDED);
         }
-        return new Result(null, orderPrice);
+        return new Result(null, price);
     }
 }

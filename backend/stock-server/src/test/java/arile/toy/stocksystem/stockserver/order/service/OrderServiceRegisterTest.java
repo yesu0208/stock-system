@@ -76,20 +76,19 @@ class OrderServiceRegisterTest {
         then(orderRepository).should(never()).save(any());
     }
 
-    @DisplayName("사전 점검이 가격을 바꾸면(시장가 → 상한가) 그 가격으로 예약·저장한다")
+    @DisplayName("시장가는 받은 가격(상대편 최우선 호가) 그대로 예약·저장한다")
     @Test
-    void givenMarketPriceResolved_whenRegistering_thenUsesResolvedPrice() {
-        var request = request(OrderType.BUY, LeverageRatio.SPOT);
-        given(preTradeCheckService.check(any(), any(), any(), any(), any()))
-                .willReturn(new PreTradeCheckService.Result(null, 91_000));
-        // 91,000 × 10 = 910,000, 수수료 136 (0.015%, 원 단위 내림 기준은 ReserveAmountCalculator)
-        given(accountApiClient.reserveCash(eq(USERNAME), ArgumentMatchers.longThat(a -> a > 910_000L), anyString()))
-                .willReturn(true);
+    void givenMarketOrder_whenRegistering_thenUsesGivenPrice() {
+        var request = new StockServerOrderRequestEvent(
+                USERNAME, STOCK_CODE, OrderType.BUY, PRICE, QUANTITY, LeverageRatio.SPOT,
+                OrderExecutionType.MARKET, OrderOrigin.MANUAL, null);
+        given(accountApiClient.reserveCash(eq(USERNAME), eq(700_000L + FEE), anyString())).willReturn(true);
         givenSaveAssignsId();
 
         OrderEntity result = sut.registerOrder(request, false);
 
-        assertThat(result.getOrderPrice()).isEqualTo(91_000);
+        assertThat(result.getOrderPrice()).isEqualTo(PRICE);
+        then(preTradeCheckService).should().check(STOCK_CODE, OrderType.BUY, OrderExecutionType.MARKET, PRICE, QUANTITY);
     }
 
     @DisplayName("현물 매수 주문이면 주문금액+수수료를 예약하고, 저장·대기열 등록·응답 발행을 한다")

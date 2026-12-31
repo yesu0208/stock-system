@@ -76,24 +76,35 @@ class PreTradeCheckServiceTest {
     }
 
     @Test
-    @DisplayName("시장가: 매수는 상한가, 매도는 하한가로 가격을 정한다")
-    void marketPrice() {
-        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_000, 1).orderPrice()).isEqualTo(91_000);
-        assertThat(sut.check(CODE, OrderType.SELL, OrderExecutionType.MARKET, 70_000, 1).orderPrice()).isEqualTo(49_000);
+    @DisplayName("시장가는 받은 가격(상대편 최우선 호가) 그대로 지정가와 같이 점검한다")
+    void marketUsesGivenPrice() {
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_100, 10))
+                .isEqualTo(new PreTradeCheckService.Result(null, 70_100));
+        assertThat(sut.check(CODE, OrderType.SELL, OrderExecutionType.MARKET, 69_900, 10).orderPrice()).isEqualTo(69_900);
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_150, 1).errorCode())
+                .isEqualTo(OrderErrorCode.INVALID_TICK_SIZE);
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, null, 1).errorCode())
+                .isEqualTo(OrderErrorCode.INVALID_TICK_SIZE);
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 91_100, 1).errorCode())
+                .isEqualTo(OrderErrorCode.PRICE_OUT_OF_RANGE);
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_000, 150_000).errorCode())
+                .isEqualTo(OrderErrorCode.AMOUNT_LIMIT_EXCEEDED);
     }
 
     @Test
-    @DisplayName("시장가는 기준가를 모르면 PRICE_UNAVAILABLE, 애프터마켓이면 MARKET_ORDER_NOT_ALLOWED (지정가는 가능)")
-    void marketRejections() {
+    @DisplayName("시장가는 기준가를 몰라도 호가 단위만 확인하고 받는다")
+    void marketUnknownBase() {
+        given(basePriceResolver.resolve(CODE)).willReturn(Optional.empty());
+        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_100, 1).passed()).isTrue();
+    }
+
+    @Test
+    @DisplayName("애프터마켓이면 시장가는 MARKET_ORDER_NOT_ALLOWED (지정가는 가능)")
+    void marketRejectedAfterMarket() {
         phaseRegistry.setPhase(CODE, StockServerMarketPhase.AFTER);
         assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_000, 1).errorCode())
                 .isEqualTo(OrderErrorCode.MARKET_ORDER_NOT_ALLOWED);
         assertThat(limit(70_000, 1).passed()).isTrue();
-
-        phaseRegistry.setPhase(CODE, StockServerMarketPhase.OPEN);
-        given(basePriceResolver.resolve(CODE)).willReturn(Optional.empty());
-        assertThat(sut.check(CODE, OrderType.BUY, OrderExecutionType.MARKET, 70_000, 1).errorCode())
-                .isEqualTo(OrderErrorCode.PRICE_UNAVAILABLE);
     }
 
     // 트레일링 스탑처럼 가격을 나중에 정하는 등록

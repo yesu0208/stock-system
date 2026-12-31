@@ -23,7 +23,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 @Service
@@ -58,7 +57,7 @@ public class OrderService {
         }
 
         // 사용자 주문 사전 점검: 거래 차단·애프터마켓 시장가·수량/금액 상한·호가 단위·가격제한폭
-        // 시장가는 가격을 매수=상한가·매도=하한가로 정해 예약 (실제 체결가와의 차액은 체결 때 환급)
+        // 시장가는 화면이 보낸 상대편 최우선 호가 가격으로 받아 지정가와 같이 점검·예약
         // 자동주문·트레일링·OTOCO 로 발동된 주문은 각자 등록할 때 점검을 마쳤고 가격도 서버가 정하므로 제외
         if (request.origin() == OrderOrigin.MANUAL) {
             PreTradeCheckService.Result check = preTradeCheckService.check(request.stockCode(), request.orderType(),
@@ -66,9 +65,6 @@ public class OrderService {
             if (!check.passed()) {
                 publishRejection(request, check.errorCode());
                 return null;
-            }
-            if (!Objects.equals(check.orderPrice(), request.orderPrice())) {
-                request = request.withOrderPrice(check.orderPrice());
             }
         }
 

@@ -13,7 +13,6 @@ public enum OrderErrorCode {
     AMOUNT_LIMIT_EXCEEDED,
     // 거래 중단·긴급 차단
     TRADING_HALTED,
-    // 시장가: 애프터마켓 불가 / 기준가를 몰라 상·하한가를 정할 수 없음
-    MARKET_ORDER_NOT_ALLOWED,
-    PRICE_UNAVAILABLE
+    // 시장가: 애프터마켓 불가
+    MARKET_ORDER_NOT_ALLOWED
 }
