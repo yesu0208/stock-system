@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 @Component
@@ -746,7 +747,27 @@ public class NaverStockCrawlerClient {
             String sellQuant, String buyQuant, String quant
     ) {}
 
+    // 시장 구분(코스피·코스닥)은 거의 바뀌지 않음 → 하루 캐시 (상세 크롤이 5초마다 부르는 값)
+    private static final Duration SOSOK_CACHE_TTL = Duration.ofDays(1);
+    private final ConcurrentHashMap<String, CachedSosok> sosokCache = new ConcurrentHashMap<>();
+
+    private record CachedSosok(String value, long expiresAtMillis) {
+    }
+
     private String fetchSosok(String code) {
+        long now = System.currentTimeMillis();
+        CachedSosok cached = sosokCache.get(code);
+        if (cached != null && cached.expiresAtMillis() > now) {
+            return cached.value();
+        }
+        String value = fetchSosokFromApi(code);
+        if (!value.isEmpty()) {
+            sosokCache.put(code, new CachedSosok(value, now + SOSOK_CACHE_TTL.toMillis()));
+        }
+        return value;
+    }
+
+    private String fetchSosokFromApi(String code) {
         try {
             NaverSosokResponse res = stockApiClient.get()
                     .uri("/api/domestic/detail/{code}/sosok", code)
