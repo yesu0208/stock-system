@@ -15,3 +15,15 @@ export async function getTradingStatus(stockCode: string): Promise<TradingStatus
     const res = await api.get<TradingStatusResponse>(`/trading/status/${stockCode}`)
     return res.data
 }
+
+/** 거래 비용 요율 (서버 TradingCosts 와 같은 값, 원 미만 절사) */
+export interface CostRatesResponse {
+    feeRate: number
+    sellTaxRate: number
+    rounding: 'FLOOR'
+}
+
+export async function getCostRates(): Promise<CostRatesResponse> {
+    const res = await api.get<CostRatesResponse>('/trading/cost-rates')
+    return res.data
+}

@@ -11,7 +11,7 @@ import MiniLineChart from "./advancedorder/MiniLineChart";
 import { useUser } from "../../context/UserContext";
 import type { RankTier } from "../../../types/rank";
 import { useMsg } from "../../context/MsgContext";
-import { calculateFee, calculateSellCost } from "../../../utils/fee";
+import { calculateFee, calculateSellCost, FEE_RATE } from "../../../utils/fee";
 import './cancel/CancelConfirmModal.css';
 
 import { AdvancedOrderProvider, useAdvancedOrders,
@@ -785,7 +785,7 @@ function OrderInputPanel({ mode }: { mode: TradeTab }) {
     function handleRatioClick(ratio: number) {
         if (isBuy) {
             if (currentPrice <= 0 || expectedFillPrice <= 0) { setQuantity(0); return; }
-            const divisor = isCredit ? (1 / leverage + 0.00015) : (1 + 0.00015);
+            const divisor = isCredit ? (1 / leverage + FEE_RATE) : (1 + FEE_RATE);
             const budget = orderableAmount * ratio;
             const qty = Math.floor(budget / (expectedFillPrice * divisor));
             setQuantity(clampQty(qty));
@@ -1293,7 +1293,7 @@ function OtocoInputPanel() {
     function handleRatioClick(ratio: number) {
         const basePrice = entryPrice > 0 ? entryPrice : currentPrice;
         if (basePrice <= 0) { setEntryQty(0); return; }
-        const divisor = isCredit ? (1 / leverage + 0.00015) : (1 + 0.00015);
+        const divisor = isCredit ? (1 / leverage + FEE_RATE) : (1 + FEE_RATE);
         const budget = orderableAmount * ratio;
         const qty = Math.floor(budget / (basePrice * divisor));
         setEntryQty(clampQty(qty));
