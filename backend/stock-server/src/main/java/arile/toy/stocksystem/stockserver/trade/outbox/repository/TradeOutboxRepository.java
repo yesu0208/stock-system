@@ -3,10 +3,12 @@ package arile.toy.stocksystem.stockserver.trade.outbox.repository;
 import arile.toy.stocksystem.stockserver.trade.outbox.entity.OutboxStatus;
 import arile.toy.stocksystem.stockserver.trade.outbox.entity.TradeOutboxEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 
 @Repository
@@ -29,4 +31,9 @@ public interface TradeOutboxRepository extends JpaRepository<TradeOutboxEntity, 
             FOR UPDATE
             """, nativeQuery = true)
     List<TradeOutboxEntity> lockPendingForGroup(@Param("publisherGroup") String publisherGroup);
+
+    /** 발행 끝난 지 오래된 이벤트 정리 */
+    @Modifying
+    @Query("delete from TradeOutboxEntity o where o.status = :status and o.publishedDateTime < :before")
+    int deletePublishedBefore(@Param("status") OutboxStatus status, @Param("before") Instant before);
 }
