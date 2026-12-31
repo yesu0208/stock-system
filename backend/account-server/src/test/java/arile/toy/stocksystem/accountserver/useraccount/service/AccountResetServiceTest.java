@@ -111,7 +111,7 @@ class AccountResetServiceTest {
         assertThat(rankAfter.getHighestTierReached()).isEqualTo(RankLevel.GOLD_1);   // 최고 도달 기록은 남김
 
         var order = inOrder(userAccountService, userStockService, leveragePositionSettleService);
-        order.verify(userAccountService).settleAccounts(Set.of("u1"));
+        order.verify(userAccountService).rebuildAccounts(Set.of("u1"));
         order.verify(userStockService).settleStocks(Set.of("u1"));
         order.verify(leveragePositionSettleService).settleLeveragePositions(Set.of("u1"));
     }

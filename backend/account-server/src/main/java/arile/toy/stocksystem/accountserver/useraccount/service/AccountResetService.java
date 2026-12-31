@@ -83,7 +83,7 @@ public class AccountResetService {
         // Redis 는 DB 커밋 뒤에 DB 기준으로 다시 씀 (롤백되면 건드리지 않음)
         Set<String> target = Set.of(username);
         Runnable rebuild = () -> {
-            userAccountService.settleAccounts(target);
+            userAccountService.rebuildAccounts(target);
             userStockService.settleStocks(target);
             leveragePositionSettleService.settleLeveragePositions(target);
         };

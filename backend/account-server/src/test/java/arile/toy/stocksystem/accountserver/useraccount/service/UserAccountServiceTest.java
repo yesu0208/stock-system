@@ -10,6 +10,7 @@ import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRed
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
 import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -234,6 +235,20 @@ class UserAccountServiceTest {
             userAccountService.settleAccounts(Set.of(USERNAME));
 
             verifySyncedTo(10_000L, "SUSPENDED");
+        }
+
+        @Test
+        @DisplayName("관리 작업 뒤 다시 쓰기(rebuildAccounts)는 정산처럼 DB 로 맞추지만 불일치 지표로 세지 않는다")
+        void rebuild_syncsWithoutMismatchMetric() {
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            userAccountService.setMeterRegistry(registry);
+            givenDbBalance(12_000L);
+            givenRedisCash(10_000L, 0L);
+
+            userAccountService.rebuildAccounts(Set.of(USERNAME));
+
+            verifySyncedTo(12_000L, "NORMAL");
+            assertThat(registry.find("account.settlement.mismatch").counter()).isNull();
         }
     }
 
