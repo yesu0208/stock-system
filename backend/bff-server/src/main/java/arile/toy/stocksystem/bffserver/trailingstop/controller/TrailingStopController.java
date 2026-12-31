@@ -3,6 +3,7 @@ package arile.toy.stocksystem.bffserver.trailingstop.controller;
 import arile.toy.stocksystem.bffserver.exception.close.MarketClosedException;
 import arile.toy.stocksystem.bffserver.leverage.service.LeverageAccessValidator;
 import arile.toy.stocksystem.bffserver.market.phase.BffServerMarketPhaseRegistry;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import arile.toy.stocksystem.bffserver.trailingstop.dto.TrailingStopRequest;
 import arile.toy.stocksystem.bffserver.trailingstop.dto.TrailingStopResponse;
 import arile.toy.stocksystem.bffserver.trailingstop.service.TrailingStopIngressService;
@@ -25,6 +26,7 @@ public class TrailingStopController {
     private final TrailingStopIngressService trailingStopIngressService;
     private final BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     private final LeverageAccessValidator leverageAccessValidator;
+    private final PreTradeGuard preTradeGuard;   // 1차 점검 (수량·금액·개수)
 
     @PostMapping
     public ResponseEntity<TrailingStopResponse> trailingStop(
@@ -44,6 +46,8 @@ public class TrailingStopController {
         String username = user.getUsername();
 
         leverageAccessValidator.validate(username, trailingStopRequest.leverageRatioOrDefault());
+
+        preTradeGuard.checkTrailingStop(username, trailingStopRequest.basePrice(), trailingStopRequest.orderQuantity());
 
         TrailingStopResponse trailingStopResponse =
                 trailingStopIngressService.receive(username, trailingStopRequest);

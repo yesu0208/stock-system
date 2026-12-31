@@ -2,6 +2,7 @@ package arile.toy.stocksystem.stockserver.trade.service;
 
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.lock.StockLockRegistry;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState.TickKind;
 import arile.toy.stocksystem.stockserver.order.dto.*;
 import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderResponseRepository;
 import arile.toy.stocksystem.stockserver.order.service.QueuePositionBroadcastService;
@@ -256,10 +257,10 @@ class TradeMatchingServiceTest {
     }
 
     @Nested
-    @DisplayName("동시호가 틱(3): 매수·매도 동시 체결")
+    @DisplayName("단일가 체결 틱(3): 체결가에 닿는 매수·매도를 각각 체결")
     class CallAuction {
 
-        @DisplayName("매수·매도가 모두 가격 조건을 만족하면 양쪽을 체결하고 각각 체결 알림을 발행한다")
+        @DisplayName("매수·매도가 모두 체결가에 닿으면 양쪽을 체결하고 각각 체결 알림을 발행한다")
         @Test
         void givenBothSidesMatch_whenTick_thenFillsBothAndPublishes() {
             enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
@@ -275,7 +276,7 @@ class TradeMatchingServiceTest {
                     .containsExactlyInAnyOrder(1L, 2L);
         }
 
-        @DisplayName("동시호가 체결이 있으면 매수·매도 대기 순번을 틱마다 한 번씩 발행한다")
+        @DisplayName("단일가 체결이 있으면 매수·매도 대기 순번을 틱마다 한 번씩 발행한다")
         @Test
         void givenCallAuctionFills_whenTick_thenBroadcastsBothSidesOnce() {
             enqueue(order(1L, OrderType.BUY, 70_000, 1, T0));
@@ -293,63 +294,99 @@ class TradeMatchingServiceTest {
             then(queuePositionBroadcastService).should(times(1)).broadcast(STOCK_CODE, OrderType.SELL);
         }
 
-        @DisplayName("빈 문자열 체결 구분도 동시호가로 처리한다")
+        @DisplayName("단일가 체결 틱이면 체결 구분이 비어 있어도 단일가로 처리한다")
         @Test
-        void givenEmptyTradingType_whenTick_thenTreatedAsCallAuction() {
+        void givenAuctionKind_whenTick_thenTreatedAsCallAuction() {
             enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
             enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
             givenSellExecutes(2L, 70_000, 5);
             givenBuyExecutes(1L, 70_000, 5);
 
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""));
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""), TickKind.AUCTION);
 
             then(tradeExecutionService).should().executeSellTrade(any(), eq(70_000), eq(5));
             then(tradeExecutionService).should().executeBuyTrade(any(), eq(70_000), eq(5));
         }
 
-        @DisplayName("한쪽 대기열만 있으면 체결하지 않고 주문을 되돌린다 (동시호가는 매수·매도가 모두 있어야 체결)")
+        @DisplayName("접속매매 틱인데 체결 구분이 비어 있거나, 다루지 않는 매매의 틱이면 체결하지 않는다")
         @Test
-        void givenOnlyBuySide_whenTick_thenRestoresWithoutExecution() {
-            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
-
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
-
-            then(tradeExecutionService).shouldHaveNoInteractions();
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).hasSize(1);
-        }
-
-        @DisplayName("한쪽이라도 가격 조건이 맞지 않으면 양쪽 모두 되돌린다 (동시호가는 매수·매도가 모두 있어야 체결)")
-        @Test
-        void givenOneSidePriceMismatch_whenTick_thenRestoresBoth() {
-            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
-            enqueue(order(2L, OrderType.SELL, 71_000, 5, T0));
-
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
-
-            then(tradeExecutionService).shouldHaveNoInteractions();
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).hasSize(1);
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).hasSize(1);
-        }
-
-        @DisplayName("매도 체결이 실패하면 매수·매도 모두 대기열로 되돌린다")
-        @Test
-        void givenSellExecutionFails_whenTick_thenRestoresBoth() {
+        void givenUnknownSide_whenTick_thenNoFill() {
             enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
             enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
+
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, ""), TickKind.CONTINUOUS);
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "1"), TickKind.OTHER);
+
+            then(tradeExecutionService).shouldHaveNoInteractions();
+        }
+
+        @DisplayName("한쪽 주문만 있어도 체결가에 닿으면 체결량 안에서 체결한다 (시장 물량과 체결)")
+        @Test
+        void givenOnlyOneSide_whenTick_thenFillsThatSide() {
+            enqueue(order(1L, OrderType.BUY, 70_100, 5, T0));
+            givenBuyExecutes(1L, 70_000, 3);
+
+            sut.getExternalTickMessageAndTrade(tick(70_000, 3, "3"));
+
+            then(tradeExecutionService).should().executeBuyTrade(any(), eq(70_000), eq(3));
+            then(tradeExecutionService).should(never()).executeSellTrade(any(), anyInt(), anyInt());
+            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY))
+                    .extracting(OrderDto::orderId, OrderDto::remainingQuantity).containsExactly(tuple(1L, 2));
+        }
+
+        @DisplayName("매수·매도는 각자 체결량까지 받는다 (한쪽 체결이 다른 쪽 체결량을 줄이지 않음)")
+        @Test
+        void givenBothSides_whenTick_thenEachSideUpToVolume() {
+            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
+            enqueue(order(2L, OrderType.SELL, 69_900, 5, T0));
+            givenBuyExecutes(1L, 70_000, 4);
+            givenSellExecutes(2L, 70_000, 4);
+
+            sut.getExternalTickMessageAndTrade(tick(70_000, 4, "3"));
+
+            then(tradeExecutionService).should().executeBuyTrade(any(), eq(70_000), eq(4));
+            then(tradeExecutionService).should().executeSellTrade(any(), eq(70_000), eq(4));
+        }
+
+        @DisplayName("매수가가 체결가보다 낮거나 매도가가 체결가보다 높은 쪽은 그대로 두고 닿는 쪽만 체결한다")
+        @ParameterizedTest
+        @CsvSource({"69000, 70000, SELL", "70000, 71000, BUY"})
+        void givenOneSidePriceMismatch_whenTick_thenFillsOnlyMatchingSide(int buyPrice, int sellPrice, OrderType filled) {
+            enqueue(order(1L, OrderType.BUY, buyPrice, 5, T0));
+            enqueue(order(2L, OrderType.SELL, sellPrice, 5, T0));
+            if (filled == OrderType.BUY) {
+                givenBuyExecutes(1L, 70_000, 5);
+            } else {
+                givenSellExecutes(2L, 70_000, 5);
+            }
+
+            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
+
+            OrderType kept = filled == OrderType.BUY ? OrderType.SELL : OrderType.BUY;
+            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, filled)).isEmpty();
+            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, kept)).hasSize(1);
+        }
+
+        @DisplayName("매도 체결이 실패해도 매수는 체결하고, 매도 주문은 주문장에 그대로 둔다")
+        @Test
+        void givenSellExecutionFails_whenTick_thenBuyStillFills() {
+            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
+            enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
+            givenBuyExecutes(1L, 70_000, 5);
             given(tradeExecutionService.executeSellTrade(any(), eq(70_000), eq(5)))
                     .willThrow(new IllegalStateException("db error"));
 
             assertThatCode(() -> sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3")))
                     .doesNotThrowAnyException();
 
-            then(tradeExecutionService).should(never()).executeBuyTrade(any(), anyInt(), anyInt());
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).hasSize(1);
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).hasSize(1);
+            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).isEmpty();
+            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL))
+                    .extracting(OrderDto::orderId).containsExactly(2L);
         }
 
-        @DisplayName("매도 체결 후 매수 체결이 실패하면 매수 주문만 대기열로 되돌린다")
+        @DisplayName("매수 체결이 실패해도 매도는 체결하고, 매수 주문은 주문장에 그대로 둔다")
         @Test
-        void givenBuyExecutionFailsAfterSell_whenTick_thenRestoresBuyOnly() {
+        void givenBuyExecutionFails_whenTick_thenSellStillFills() {
             enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
             enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
             givenSellExecutes(2L, 70_000, 5);
@@ -362,36 +399,6 @@ class TradeMatchingServiceTest {
             assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY))
                     .extracting(OrderDto::orderId).containsExactly(1L);
             assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).isEmpty();
-        }
-
-        @DisplayName("매수나 매도 한쪽만 있으면 체결하지 않고 꺼낸 주문을 되돌린다")
-        @Test
-        void givenOnlyOneSide_whenTick_thenRestores() {
-            enqueue(order(1L, OrderType.BUY, 70_000, 5, T0));
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
-
-            orderQueueRegistry.pollBuy(STOCK_CODE);
-            enqueue(order(2L, OrderType.SELL, 70_000, 5, T0));
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
-
-            then(tradeExecutionService).shouldHaveNoInteractions();
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).isEmpty();
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL))
-                    .extracting(OrderDto::orderId).containsExactly(2L);
-        }
-
-        @DisplayName("매수가가 체결가보다 낮거나 매도가가 체결가보다 높으면 체결하지 않고 양쪽을 되돌린다")
-        @ParameterizedTest
-        @CsvSource({"69000, 70000", "70000, 71000"})
-        void givenPriceMismatch_whenTick_thenRestoresBoth(int buyPrice, int sellPrice) {
-            enqueue(order(1L, OrderType.BUY, buyPrice, 5, T0));
-            enqueue(order(2L, OrderType.SELL, sellPrice, 5, T0));
-
-            sut.getExternalTickMessageAndTrade(tick(70_000, 5, "3"));
-
-            then(tradeExecutionService).shouldHaveNoInteractions();
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.BUY)).hasSize(1);
-            assertThat(orderQueueRegistry.snapshotRanked(STOCK_CODE, OrderType.SELL)).hasSize(1);
         }
 
         @DisplayName("매도 주문이 이미 취소됐으면(null) 매도는 건너뛰고 매수만 체결한다")

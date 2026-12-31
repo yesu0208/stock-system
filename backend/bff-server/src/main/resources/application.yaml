@@ -14,6 +14,13 @@ rate-limit:
     capacity: ${ORDER_RATE_LIMIT_CAPACITY:20}
     refill-per-second: ${ORDER_RATE_LIMIT_REFILL_PER_SECOND:5}
 
+# bff 1차 주문 점검 — 1회 수량·금액 상한은 stock-server order-limits 와 같은 값으로
+# 사용자별 미체결 주문·자동주문·트레일링·OTOCO·알림은 각각 최대 max-open-items 건
+order-limits:
+  max-quantity: ${ORDER_MAX_QUANTITY:1000000}
+  max-amount: ${ORDER_MAX_AMOUNT:10000000000}
+  max-open-items: ${ORDER_MAX_OPEN_ITEMS:100}
+
 # 리프레시 토큰 쿠키 (운영은 application-prod.yaml 에서 secure: true)
 auth:
   cookie:

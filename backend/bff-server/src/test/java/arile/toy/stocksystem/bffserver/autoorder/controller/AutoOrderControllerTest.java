@@ -9,6 +9,7 @@ import arile.toy.stocksystem.bffserver.exception.leverage.LeverageNotAllowedExce
 import arile.toy.stocksystem.bffserver.leverage.dto.LeverageRatio;
 import arile.toy.stocksystem.bffserver.leverage.service.LeverageAccessValidator;
 import arile.toy.stocksystem.bffserver.market.phase.BffServerMarketPhaseRegistry;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
 import arile.toy.stocksystem.bffserver.security.config.SecurityConfig;
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
@@ -59,6 +60,7 @@ class AutoOrderControllerTest {
     @MockitoBean private BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     @MockitoBean private LeverageAccessValidator leverageAccessValidator;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private PreTradeGuard preTradeGuard;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
@@ -148,7 +150,7 @@ class AutoOrderControllerTest {
     @DisplayName("[방어 코드] 인증 주체가 null이면 401을 반환한다")
     void autoOrder_nullPrincipal() {
         AutoOrderController controller =
-                new AutoOrderController(autoOrderIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator);
+                new AutoOrderController(autoOrderIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator, preTradeGuard);
 
         assertThat(controller.autoOrder(REQUEST, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }

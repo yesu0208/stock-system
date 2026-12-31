@@ -5,6 +5,7 @@ import arile.toy.stocksystem.bffserver.exception.leverage.LeverageNotAllowedExce
 import arile.toy.stocksystem.bffserver.leverage.dto.LeverageRatio;
 import arile.toy.stocksystem.bffserver.leverage.service.LeverageAccessValidator;
 import arile.toy.stocksystem.bffserver.market.phase.BffServerMarketPhaseRegistry;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import arile.toy.stocksystem.bffserver.otoco.dto.OtocoEntryDirection;
 import arile.toy.stocksystem.bffserver.otoco.dto.OtocoExitMode;
 import arile.toy.stocksystem.bffserver.otoco.dto.OtocoRequest;
@@ -62,6 +63,7 @@ class OtocoControllerTest {
     @MockitoBean private BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     @MockitoBean private LeverageAccessValidator leverageAccessValidator;
     @MockitoBean private JwtService jwtService;
+    @MockitoBean private PreTradeGuard preTradeGuard;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
@@ -151,7 +153,7 @@ class OtocoControllerTest {
     @DisplayName("[방어 코드] 인증 주체가 null이면 401을 반환한다")
     void otoco_nullPrincipal() {
         OtocoController controller =
-                new OtocoController(otocoIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator);
+                new OtocoController(otocoIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator, preTradeGuard);
 
         assertThat(controller.otoco(REQUEST, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }

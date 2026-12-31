@@ -2,6 +2,7 @@ package arile.toy.stocksystem.stockserver.market.phase;
 
 import arile.toy.stocksystem.stockserver.external.stock.checker.MarketTimeChecker;
 import arile.toy.stocksystem.stockserver.external.stock.manager.ExternalStockProperties;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,7 @@ public class MarketPhaseService {
     private final ExternalStockProperties stockProperties;
     private final MarketPhasePublisher marketPhasePublisher;
     private final MarketTimeChecker marketTimeChecker;
+    private final StockTradingState stockTradingState;
 
     public void closeMarketAfterClosingCall(String stockCode, String tradeTime) {
         LocalTime time = LocalTime.parse(tradeTime, TRADE_TIME_FORMAT);
@@ -84,6 +86,10 @@ public class MarketPhaseService {
         }
 
         registry.setPhase(stockCode, phase);
+        // 애프터마켓 시작: 정규장에서 남은 단일가 대기·VI 를 이어 가지 않게
+        if (phase == StockServerMarketPhase.AFTER) {
+            stockTradingState.resetForAfterMarket(stockCode);
+        }
         marketPhasePublisher.publish(stockCode, phase);
         log.info("Market {} for stock {}.", phase.name(), stockCode);
     }

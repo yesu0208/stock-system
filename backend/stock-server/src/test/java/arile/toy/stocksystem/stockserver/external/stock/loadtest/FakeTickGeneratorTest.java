@@ -11,6 +11,8 @@ import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMe
 import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisTradePriceRepository;
 import arile.toy.stocksystem.stockserver.market.phase.MarketPhaseService;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState.TickKind;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoEntryTriggerService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoExitTriggerService;
 import arile.toy.stocksystem.stockserver.trade.service.TradeMatchingService;
@@ -50,6 +52,7 @@ class FakeTickGeneratorTest {
     @Mock private MarketPhaseService marketPhaseService;
     @Mock private LiveDailyCandleService liveDailyCandleService;
     @Mock private LiveMinuteCandleService liveMinuteCandleService;
+    @Mock private StockTradingState stockTradingState;
 
     @Mock private ExternalStockTickMessageDispatcher dispatcher;
 
@@ -57,13 +60,14 @@ class FakeTickGeneratorTest {
     @Test
     void givenBuiltMessage_whenParsedByRealHandler_thenSellExecutedTick() {
         var sut = generator(List.of("005930"), "2026-09-30T01:00:00Z");
+        given(stockTradingState.onTick(any(), any())).willReturn(TickKind.CONTINUOUS);
 
         // 파싱은 TradePriceTickParser 가 한 번만, 핸들러는 파싱된 틱을 처리
         handler.process(TradePriceTickParser.parse(sut.buildMessage("005930", 995, "100000")).get(0).trade());
         handler.process(TradePriceTickParser.parse(sut.buildMessage("005930", 1000, "100001")).get(0).trade());
 
         ArgumentCaptor<TradePriceTickMessage> captor = ArgumentCaptor.forClass(TradePriceTickMessage.class);
-        then(tradeMatchingService).should(times(2)).getExternalTickMessageAndTrade(captor.capture());
+        then(tradeMatchingService).should(times(2)).getExternalTickMessageAndTrade(captor.capture(), eq(TickKind.CONTINUOUS));
         TradePriceTickMessage first = captor.getAllValues().get(0);
         TradePriceTickMessage second = captor.getAllValues().get(1);
 

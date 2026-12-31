@@ -8,6 +8,7 @@ import arile.toy.stocksystem.stockserver.order.repository.OrderRepository;
 import arile.toy.stocksystem.stockserver.order.repository.StockServerOrderResponseRepository;
 import arile.toy.stocksystem.stockserver.useraccount.client.AccountApiClient;
 import arile.toy.stocksystem.stockserver.useraccount.outbox.AccountCommandRecorder;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
@@ -20,9 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.time.Instant;
 
 @Service
 @RequiredArgsConstructor
@@ -37,6 +38,7 @@ public class OrderService {
     private final QueuePositionBroadcastService queuePositionBroadcastService;
     private final ReserveAmountCalculator reserveAmountCalculator;
     private final AccountCommandRecorder accountCommandRecorder;   // 등록 실패 시 예약 무효화
+    private final PreTradeCheckService preTradeCheckService;   // 주문 사전 점검
 
     private MeterRegistry meterRegistry = Metrics.globalRegistry;
 
@@ -52,6 +54,18 @@ public class OrderService {
         Optional<OrderEntity> existing = findExisting(request);
         if (existing.isPresent()) {
             return replyExisting(existing.get());
+        }
+
+        // 사용자 주문 사전 점검: 거래 차단·애프터마켓 시장가·수량/금액 상한·호가 단위·가격제한폭
+        // 시장가는 화면이 보낸 상대편 최우선 호가 가격으로 받아 지정가와 같이 점검·예약
+        // 자동주문·트레일링·OTOCO 로 발동된 주문은 각자 등록할 때 점검을 마쳤고 가격도 서버가 정하므로 제외
+        if (request.origin() == OrderOrigin.MANUAL) {
+            PreTradeCheckService.Result check = preTradeCheckService.check(request.stockCode(), request.orderType(),
+                    request.orderExecutionType(), request.orderPrice(), request.orderQuantity());
+            if (!check.passed()) {
+                publishRejection(request, check.errorCode());
+                return null;
+            }
         }
 
         // 예약 요청 ID: 같은 주문 요청이면 같은 ID → account-server 가 한 번만 예약
@@ -371,13 +385,13 @@ public class OrderService {
 
     /** warmup 용: 오늘 접수분만 */
     @Transactional(readOnly = true)
-    public List<OrderEntity> findAllUnfilledOrdersSince(List<String> stockCodes, java.time.Instant since) {
+    public List<OrderEntity> findAllUnfilledOrdersSince(List<String> stockCodes, Instant since) {
         return orderRepository.findAllUnfilledSince(stockCodes, since);
     }
 
     /** 장 전 정리 용: 전날까지 접수돼 남은 것 */
     @Transactional(readOnly = true)
-    public List<OrderEntity> findAllUnfilledOrdersBefore(List<String> stockCodes, java.time.Instant before) {
+    public List<OrderEntity> findAllUnfilledOrdersBefore(List<String> stockCodes, Instant before) {
         return orderRepository.findAllUnfilledBefore(stockCodes, before);
     }
 }

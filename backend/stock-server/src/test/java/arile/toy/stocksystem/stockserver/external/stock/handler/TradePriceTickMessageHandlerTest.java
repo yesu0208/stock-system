@@ -10,12 +10,16 @@ import arile.toy.stocksystem.stockserver.external.stock.event.publisher.RedisTra
 import arile.toy.stocksystem.stockserver.external.stock.message.TickMessageType;
 import arile.toy.stocksystem.stockserver.external.stock.message.TradePriceTickMessage;
 import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser;
+import arile.toy.stocksystem.stockserver.external.stock.parser.TradePriceTickParser.TickMeta;
 import arile.toy.stocksystem.stockserver.external.stock.repository.StockServerRedisTradePriceRepository;
 import arile.toy.stocksystem.stockserver.market.phase.MarketPhaseService;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState.TickKind;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoEntryTriggerService;
 import arile.toy.stocksystem.stockserver.otoco.service.OtocoExitTriggerService;
 import arile.toy.stocksystem.stockserver.trade.service.TradeMatchingService;
 import arile.toy.stocksystem.stockserver.trailingstop.service.TrailingStopTriggerService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,6 +51,12 @@ class TradePriceTickMessageHandlerTest {
     @Mock private MarketPhaseService marketPhaseService;
     @Mock private LiveDailyCandleService liveDailyCandleService;
     @Mock private LiveMinuteCandleService liveMinuteCandleService;
+    @Mock private StockTradingState stockTradingState;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(stockTradingState.onTick(any(), any())).thenReturn(TickKind.CONTINUOUS);
+    }
 
     @DisplayName("필드를 파싱해 전일 대비 값을 계산하고 저장·발행 후 발동·체결·장 마감·캔들 순으로 처리한다")
     @Test
@@ -75,7 +85,7 @@ class TradePriceTickMessageHandlerTest {
         inOrder.verify(trailingStopTriggerService).getExternalTickMessageAndTrail(tick);
         inOrder.verify(otocoEntryTriggerService).getExternalTickMessageAndTriggerEntry(tick);
         inOrder.verify(otocoExitTriggerService).getExternalTickMessageAndSettleExit(tick);
-        inOrder.verify(tradeMatchingService).getExternalTickMessageAndTrade(tick);
+        inOrder.verify(tradeMatchingService).getExternalTickMessageAndTrade(tick, TickKind.CONTINUOUS);
         inOrder.verify(alertTriggerService).getExternalTickMessageAndCheckAlerts(tick);
         inOrder.verify(marketPhaseService).closeMarketAfterClosingCall("005930", "093000");
         inOrder.verify(liveDailyCandleService).buildAndPublish("005930", tick);
@@ -99,9 +109,66 @@ class TradePriceTickMessageHandlerTest {
 
         sut.process(parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000))));
 
-        then(tradeMatchingService).should().getExternalTickMessageAndTrade(any());
+        then(tradeMatchingService).should().getExternalTickMessageAndTrade(any(), eq(TickKind.CONTINUOUS));
         then(marketPhaseService).should().closeMarketAfterClosingCall(eq("005930"), any());
         then(liveMinuteCandleService).should().updateAndPublish(eq("005930"), any());
+    }
+
+    @DisplayName("예상 체결가 틱(시간 구분 B·VI 중 C)은 거래 상태만 갱신하고 저장·발행·발동·체결을 하지 않는다")
+    @Test
+    void givenExpectedPriceTick_whenHandling_thenOnlyUpdatesState() {
+        TradePriceTickMessage tick = parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+
+        sut.process(tick, new TickMeta(null, false, "C"));
+        sut.process(tick, new TickMeta(null, false, "B"));
+
+        then(stockTradingState).should(times(2)).onTick(eq(tick), any());
+        then(stockServerTradePriceRepository).shouldHaveNoInteractions();
+        then(tradeMatchingService).shouldHaveNoInteractions();
+        then(autoOrderTriggerService).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("거래 상태 갱신이 실패하면 접속매매 틱으로 보고 체결을 계속한다")
+    @Test
+    void givenStateFails_whenHandling_thenTreatsAsContinuous() {
+        given(stockTradingState.onTick(any(), any())).willThrow(new IllegalStateException("state error"));
+        TradePriceTickMessage tick = parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+
+        sut.process(tick, TickMeta.UNKNOWN);
+
+        then(tradeMatchingService).should().getExternalTickMessageAndTrade(tick, TickKind.CONTINUOUS);
+    }
+
+    @DisplayName("단일가 체결 틱은 틱 종류를 체결 매칭에 넘긴다")
+    @Test
+    void givenAuctionTick_whenHandling_thenPassesKind() {
+        given(stockTradingState.onTick(any(), any())).willReturn(TickKind.AUCTION);
+        TradePriceTickMessage tick = parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+
+        sut.process(tick, TickMeta.UNKNOWN);
+
+        then(tradeMatchingService).should().getExternalTickMessageAndTrade(tick, TickKind.AUCTION);
+    }
+
+    @DisplayName("다루지 않는 매매의 틱(장후 시간외 종가 등)은 현재가·차트만 갱신하고 발동·체결·알림은 하지 않는다")
+    @Test
+    void givenOtherTick_whenHandling_thenSkipsMatching() {
+        given(stockTradingState.onTick(any(), any())).willReturn(TickKind.OTHER);
+        TradePriceTickMessage tick = parse(TickMessages.message("H0STCNT0", TickMessages.tradeRecord("005930", "70000", 1000)));
+
+        sut.process(tick, new TickMeta(null, false, "0", "31", "5"));
+
+        then(stockServerTradePriceRepository).should().save(tick);
+        then(redisTradePriceEventPublisher).should().publish(new TradePriceTickEvent("005930"));
+        then(marketPhaseService).should().closeMarketAfterClosingCall("005930", "093000");
+        then(liveDailyCandleService).should().buildAndPublish("005930", tick);
+        then(liveMinuteCandleService).should().updateAndPublish("005930", tick);
+        then(autoOrderTriggerService).shouldHaveNoInteractions();
+        then(trailingStopTriggerService).shouldHaveNoInteractions();
+        then(otocoEntryTriggerService).shouldHaveNoInteractions();
+        then(otocoExitTriggerService).shouldHaveNoInteractions();
+        then(tradeMatchingService).shouldHaveNoInteractions();
+        then(alertTriggerService).shouldHaveNoInteractions();
     }
 
     // 파싱은 TradePriceTickParser 가 맡음 (여러 건·파싱 실패 레코드는 TradePriceTickParserTest 에서 확인)

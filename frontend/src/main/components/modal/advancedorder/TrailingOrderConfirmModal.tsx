@@ -122,7 +122,7 @@ export default function TrailingOrderConfirmModal({
                     </div>
 
                     <div className="toc__row">
-                        <span className="toc__row-label">진입가</span>
+                        <span className="toc__row-label">기준가 (현재가)</span>
                         <span className="toc__row-value">{fmt(data.basePrice)} 원</span>
                     </div>
 
@@ -138,7 +138,7 @@ export default function TrailingOrderConfirmModal({
                     <div className="toc__row toc__row--fill">
                         <span className="toc__row-label">
                             {isBuy ? "최대 체결가" : "최소 체결가"}
-                            <span className="toc__row-label-hint">(진입가 기준)</span>
+                            <span className="toc__row-label-hint">(현재가 기준, 예상)</span>
                         </span>
                         <span className={`toc__row-value toc__stop--${isBuy ? "buy" : "sell"}`}>
                             {fmt(data.expectedFillPrice)} 원
@@ -232,6 +232,7 @@ export default function TrailingOrderConfirmModal({
                             : `최고가 대비 ${data.stopPercent.toFixed(1)}% 하락 시 자동 매도됩니다.`
                         }
                     </span>
+                    <br />기준가는 등록할 때 서버가 받은 현재가로 정해지며, 표시된 값과 조금 다를 수 있습니다.
                     <br />체결가는 실제 체결 시점에 따라 달라질 수 있습니다.
                 </p>
 

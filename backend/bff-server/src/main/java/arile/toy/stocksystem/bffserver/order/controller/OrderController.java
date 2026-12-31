@@ -6,6 +6,7 @@ import arile.toy.stocksystem.bffserver.market.phase.BffServerMarketPhaseRegistry
 import arile.toy.stocksystem.bffserver.order.dto.OrderRequest;
 import arile.toy.stocksystem.bffserver.order.dto.OrderResponse;
 import arile.toy.stocksystem.bffserver.order.service.OrderIngressService;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,7 @@ public class OrderController {
     private final OrderIngressService orderIngressService;
     private final BffServerMarketPhaseRegistry bffServerMarketPhaseRegistry;
     private final LeverageAccessValidator leverageAccessValidator;
+    private final PreTradeGuard preTradeGuard;   // 1차 점검 (호가 단위·수량·금액·개수)
 
     @PostMapping
     public ResponseEntity<OrderResponse> order(
@@ -44,6 +46,9 @@ public class OrderController {
         String username = user.getUsername();
 
         leverageAccessValidator.validate(username, orderRequest.leverageRatioOrDefault());
+
+        // 1차 점검: 호가 단위·수량·금액·개수 (시장가도 화면이 보낸 상대편 최우선 호가 가격으로)
+        preTradeGuard.checkOrder(username, orderRequest.orderPrice(), orderRequest.orderQuantity());
 
         OrderResponse orderResponse =
                 orderIngressService.receive(username, orderRequest);

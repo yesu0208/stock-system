@@ -15,6 +15,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -200,6 +202,52 @@ class ExternalStockWebSocketClientTest {
         try (MockedStatic<ContainerProvider> provider = mockStatic(ContainerProvider.class)) {
             provider.when(ContainerProvider::getWebSocketContainer).thenReturn(container);
             sut.connect(approvalKey);
+        }
+    }
+
+    @Nested
+    @DisplayName("PINGPONG 응답")
+    class PingPong {
+
+        private static final String PING = "{\"header\":{\"tr_id\":\"PINGPONG\",\"datetime\":\"20261224093000\"}}";
+
+        @DisplayName("PINGPONG 을 받으면 같은 내용을 pong 프레임으로 돌려보내고, 디스패처에도 넘긴다")
+        @Test
+        void givenPingPong_whenReceiving_thenRepliesPong() throws Exception {
+            ReflectionTestUtils.setField(sut, "session", session);
+            given(session.isOpen()).willReturn(true);
+            given(session.getAsyncRemote()).willReturn(asyncRemote);
+
+            sut.onMessage(PING);
+
+            ArgumentCaptor<ByteBuffer> captor = ArgumentCaptor.forClass(ByteBuffer.class);
+            then(asyncRemote).should().sendPong(captor.capture());
+            assertThat(StandardCharsets.UTF_8.decode(captor.getValue()).toString()).isEqualTo(PING);
+            then(dispatcher).should().dispatch(PING);
+        }
+
+        @DisplayName("체결 데이터·구독 결과에는 응답하지 않고, 세션이 없으면 건너뛴다")
+        @Test
+        void givenOtherMessages_thenNoPong() {
+            assertThat(ExternalStockWebSocketClient.isPingPong("0|H0STCNT0|1|PINGPONG")).isFalse();
+            assertThat(ExternalStockWebSocketClient.isPingPong("{\"body\":{\"msg1\":\"SUBSCRIBE SUCCESS\"}}")).isFalse();
+            assertThat(ExternalStockWebSocketClient.isPingPong(null)).isFalse();
+            assertThat(ExternalStockWebSocketClient.isPingPong(PING)).isTrue();
+
+            assertThatNoException().isThrownBy(() -> sut.onMessage(PING));   // 세션 없음
+            then(dispatcher).should().dispatch(PING);
+        }
+
+        @DisplayName("pong 전송이 실패해도 예외 없이 계속 처리한다")
+        @Test
+        void givenPongFailure_thenContinues() throws Exception {
+            ReflectionTestUtils.setField(sut, "session", session);
+            given(session.isOpen()).willReturn(true);
+            given(session.getAsyncRemote()).willReturn(asyncRemote);
+            willThrow(new IOException("broken")).given(asyncRemote).sendPong(any());
+
+            assertThatNoException().isThrownBy(() -> sut.onMessage(PING));
+            then(dispatcher).should().dispatch(PING);
         }
     }
 }

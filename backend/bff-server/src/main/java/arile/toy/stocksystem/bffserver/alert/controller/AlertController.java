@@ -3,6 +3,7 @@ package arile.toy.stocksystem.bffserver.alert.controller;
 import arile.toy.stocksystem.bffserver.alert.dto.AlertRequest;
 import arile.toy.stocksystem.bffserver.alert.dto.AlertResponse;
 import arile.toy.stocksystem.bffserver.alert.service.AlertIngressService;
+import arile.toy.stocksystem.bffserver.order.validation.PreTradeGuard;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AlertController {
 
     private final AlertIngressService alertIngressService;
+    private final PreTradeGuard preTradeGuard;   // 사용자별 알림 개수 상한
 
     @PostMapping
     public ResponseEntity<AlertResponse> register(
@@ -29,6 +31,8 @@ public class AlertController {
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+
+        preTradeGuard.checkAlert(user.getUsername());
 
         AlertResponse alertResponse =
                 alertIngressService.receive(user.getUsername(), alertRequest);

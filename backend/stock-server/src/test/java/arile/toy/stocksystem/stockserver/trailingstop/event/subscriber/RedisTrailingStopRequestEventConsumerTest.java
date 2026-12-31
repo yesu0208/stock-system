@@ -1,7 +1,10 @@
 package arile.toy.stocksystem.stockserver.trailingstop.event.subscriber;
 
 import arile.toy.stocksystem.stockserver.market.phase.StockServerMarketPhaseRegistry;
+import arile.toy.stocksystem.stockserver.market.state.StockTradingState;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
+import arile.toy.stocksystem.stockserver.order.dto.OrderErrorCode;
+import arile.toy.stocksystem.stockserver.order.validation.PreTradeCheckService;
 import arile.toy.stocksystem.stockserver.trailingstop.dto.TrailingStopResultCode;
 import arile.toy.stocksystem.stockserver.trailingstop.dto.TrailingStopType;
 import arile.toy.stocksystem.stockserver.trailingstop.event.publisher.TrailingStopResponseEventPublisher;
@@ -21,6 +24,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.any;
@@ -121,6 +125,70 @@ class RedisTrailingStopRequestEventConsumerTest {
 
         then(trailingStopService).shouldHaveNoInteractions();
         then(registry).shouldHaveNoInteractions();
+    }
+
+    // 등록 사전 점검 (거래 차단·수량·금액, 금액은 처음 발동가 × 수량)
+    @DisplayName("사전 점검에서 거절되면 등록하지 않고 같은 이름의 결과 코드를 발행한다")
+    @Test
+    void givenPreTradeRejected_whenHandling_thenPublishesMappedCode() {
+        given(registry.isClosed("005930")).willReturn(false);
+        PreTradeCheckService preTradeCheckService = mock(PreTradeCheckService.class);
+        sut.setPreTradeCheckService(preTradeCheckService);
+        given(preTradeCheckService.checkQuantityAndAmount("005930", 10, 72_100))   // 70,000 × 1.03
+                .willReturn(new PreTradeCheckService.Result(OrderErrorCode.TRADING_HALTED, null));
+
+        sut.handle(record(Map.of()));
+
+        then(trailingStopService).should(never()).registerTrailingStop(any());
+        then(responseEventPublisher).should().publishError(
+                argThat(request -> "005930".equals(request.stockCode())), eq(TrailingStopResultCode.TRADING_HALTED));
+    }
+
+    @DisplayName("금액 점검은 서버 체결가로 계산한 처음 발동가 × 수량으로 하고, 초과면 AMOUNT_LIMIT_EXCEEDED")
+    @Test
+    void givenAmountExceeded_whenHandling_thenRejects() {
+        given(registry.isClosed("005930")).willReturn(false);
+        StockTradingState stockTradingState = mock(StockTradingState.class);
+        sut.setStockTradingState(stockTradingState);
+        given(stockTradingState.lastTradePrice("005930")).willReturn(Optional.of(71_200));
+        PreTradeCheckService preTradeCheckService = mock(PreTradeCheckService.class);
+        sut.setPreTradeCheckService(preTradeCheckService);
+        given(preTradeCheckService.checkQuantityAndAmount("005930", 10, 73_400))   // 71,200 × 1.03 → 호가 단위 올림
+                .willReturn(new PreTradeCheckService.Result(OrderErrorCode.AMOUNT_LIMIT_EXCEEDED, null));
+
+        sut.handle(record(Map.of()));
+
+        then(trailingStopService).shouldHaveNoInteractions();
+        then(responseEventPublisher).should().publishError(any(), eq(TrailingStopResultCode.AMOUNT_LIMIT_EXCEEDED));
+    }
+
+    // 기준가는 서버가 받은 마지막 체결가
+    @DisplayName("서버가 받은 체결가가 있으면 요청의 기준가 대신 그 값을 쓴다")
+    @Test
+    void givenServerLastPrice_whenHandling_thenUsesServerBasePrice() {
+        given(registry.isClosed("005930")).willReturn(false);
+        StockTradingState stockTradingState = mock(StockTradingState.class);
+        sut.setStockTradingState(stockTradingState);
+        given(stockTradingState.lastTradePrice("005930")).willReturn(Optional.of(71_200));
+
+        sut.handle(record(Map.of()));
+
+        then(trailingStopService).should().registerTrailingStop(StockServerTrailingStopRequestEvent
+                .of("user", "005930", TrailingStopType.BUY, 10, 3.0, 71_200, LeverageRatio.SPOT));
+    }
+
+    @DisplayName("서버가 아직 체결가를 못 받았으면 클라이언트 기준가로 등록하지 않고 PRICE_UNAVAILABLE 로 거절한다")
+    @Test
+    void givenNoServerLastPrice_whenHandling_thenRejects() {
+        given(registry.isClosed("005930")).willReturn(false);
+        StockTradingState stockTradingState = mock(StockTradingState.class);
+        sut.setStockTradingState(stockTradingState);
+        given(stockTradingState.lastTradePrice("005930")).willReturn(Optional.empty());
+
+        sut.handle(record(Map.of()));
+
+        then(responseEventPublisher).should().publishError(any(), eq(TrailingStopResultCode.PRICE_UNAVAILABLE));
+        then(trailingStopService).shouldHaveNoInteractions();
     }
 
     // overrides의 값이 null이면 해당 필드를 레코드에서 제거

@@ -55,4 +55,16 @@ class StockGroupRegistryTest {
 
         assertThat(registry(groups).resolveGroup("005930")).isEqualTo("B");
     }
+
+    @Test
+    @DisplayName("어느 그룹에든 있는 종목만 주문을 받는 종목이다")
+    void isTradable() {
+        StockGroupRegistry registry = registry(Map.of(
+                "A", List.of("005930", "000660"),
+                "B", List.of("035420")));
+
+        assertThat(registry.isTradable("035420")).isTrue();
+        assertThat(registry.isTradable("999999")).isFalse();
+        assertThat(registry.isTradable(null)).isFalse();
+    }
 }

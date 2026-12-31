@@ -12,7 +12,13 @@ public enum OtocoResultCode {
     ENTRY_CANCELED("진입 주문이 취소되어 OTOCO 주문이 종료되었습니다."),
     TP_TRIGGERED("익절(TP) 조건이 충족되어 청산되었습니다."),
     SL_TRIGGERED("손절(SL) 조건이 충족되어 청산되었습니다."),
-    MARKET_CLOSED("[OTOCO 거절] 장이 마감되어 등록되지 않았습니다.");
+    MARKET_CLOSED("[OTOCO 거절] 장이 마감되어 등록되지 않았습니다."),
+    // stock-server 등록 사전 점검 거절 사유
+    INVALID_TICK_SIZE("[OTOCO 거절] 호가 단위에 맞지 않는 가격입니다."),
+    PRICE_OUT_OF_RANGE("[OTOCO 거절] 가격이 오늘의 가격제한폭(기준가 ±30%)을 벗어났습니다."),
+    QUANTITY_LIMIT_EXCEEDED("[OTOCO 거절] 1회 주문 수량 한도를 넘었습니다."),
+    AMOUNT_LIMIT_EXCEEDED("[OTOCO 거절] 1회 주문 금액 한도를 넘었습니다."),
+    TRADING_HALTED("[OTOCO 거절] 지금은 이 종목의 거래가 중단되어 등록할 수 없습니다.");
 
     private final String userMessage;
 

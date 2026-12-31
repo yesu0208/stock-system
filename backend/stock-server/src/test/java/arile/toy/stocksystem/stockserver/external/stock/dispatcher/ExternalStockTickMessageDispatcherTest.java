@@ -67,7 +67,7 @@ class ExternalStockTickMessageDispatcherTest {
 
         then(stockTickExecutor).should().execute(eq("005930"), any(Runnable.class));
         var inOrder = inOrder(tradePriceTickMessageHandler, stockSummaryTickMessageHandler);
-        inOrder.verify(tradePriceTickMessageHandler).process(argThat(t -> t.stockCode().equals("005930") && t.curPrice() == 70_000));
+        inOrder.verify(tradePriceTickMessageHandler).process(argThat(t -> t.stockCode().equals("005930") && t.curPrice() == 70_000), any());
         inOrder.verify(stockSummaryTickMessageHandler).process(new StockSummaryTickMessage("005930", 70_000, -300));
         then(bidAskPriceTickMessageHandler).should().handle("0|H0STASP0|1|y");
     }
@@ -81,7 +81,7 @@ class ExternalStockTickMessageDispatcherTest {
 
         then(stockTickExecutor).should().execute(eq("005930"), any(Runnable.class));
         then(stockTickExecutor).should().execute(eq("000660"), any(Runnable.class));
-        then(tradePriceTickMessageHandler).should(times(2)).process(any());
+        then(tradePriceTickMessageHandler).should(times(2)).process(any(), any());
     }
 
     @DisplayName("파싱할 수 없는 체결가 레코드는 체결가 처리를 건너뛰고, 요약은 해석되면 처리한다")
@@ -99,7 +99,7 @@ class ExternalStockTickMessageDispatcherTest {
     @DisplayName("체결가 핸들러가 실패해도 요약 핸들러는 실행하고, 예외는 밖으로 던지지 않는다")
     @Test
     void givenHandlerFails_whenDispatching_thenIsolates() {
-        willThrow(new IllegalStateException("boom")).given(tradePriceTickMessageHandler).process(any());
+        willThrow(new IllegalStateException("boom")).given(tradePriceTickMessageHandler).process(any(), any());
         willThrow(new IllegalStateException("boom")).given(stockSummaryTickMessageHandler).process(any());
 
         assertThatNoException().isThrownBy(() -> sut.dispatch(TRADE_MESSAGE));
