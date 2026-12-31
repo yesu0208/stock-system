@@ -16,4 +16,9 @@ public interface ProcessedRequestRepository extends JpaRepository<ProcessedReque
     @Modifying
     @Query("delete from ProcessedRequestEntity p where p.processedAt < :before")
     int deleteOlderThan(@Param("before") Instant before);
+
+    /** 보관 기간이 지난 기록 정리, keepPrefix 로 시작하는 기록은 남김 */
+    @Modifying
+    @Query("delete from ProcessedRequestEntity p where p.processedAt < :before and p.requestId not like concat(:keepPrefix, '%')")
+    int deleteOlderThanKeeping(@Param("before") Instant before, @Param("keepPrefix") String keepPrefix);
 }
