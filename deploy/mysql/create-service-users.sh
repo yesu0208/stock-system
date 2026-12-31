@@ -6,6 +6,7 @@
 #   2) 저장소 루트에서 실행:  ./deploy/mysql/create-service-users.sh
 #   3) 서버 재시작:          docker compose up -d bff-server stock-server stock-server-b account-server
 #   4) 모두 정상이면(선택) 공용 계정의 권한 회수:  ./deploy/mysql/create-service-users.sh --revoke-shared
+# .env 에 MYSQL_EXPORTER_PASSWORD 가 있으면 모니터링용 읽기 전용 계정(exporter)도 만듦
 #
 # 비밀번호는 명령줄에 넣지 않음 (프로세스 목록에 남지 않게)
 #   - 서비스 계정 비밀번호: SQL 과 함께 docker compose exec 의 표준 입력으로
@@ -48,6 +49,17 @@ for pair in "bff_db:BFF" "stock_db:STOCK" "account_db:ACCOUNT"; do
   sql+="GRANT ALL PRIVILEGES ON \`${db}\`.* TO '$(sql_quote "$user")'@'%';"$'\n'
   echo "계정 준비: ${user} → ${db}"
 done
+
+# mysqld-exporter 계정 (서버 상태 조회만: 서비스 DB 의 데이터는 읽거나 바꾸지 못함)
+#   PROCESS·REPLICATION CLIENT: 실행 중 쿼리·InnoDB·복제 상태, SELECT 는 performance_schema 만
+EXPORTER_PW="$(env_value MYSQL_EXPORTER_PASSWORD || true)"
+if [ "${1:-}" != "--revoke-shared" ] && [ -n "$EXPORTER_PW" ]; then
+  sql+="CREATE USER IF NOT EXISTS 'exporter'@'%' IDENTIFIED BY '$(sql_quote "$EXPORTER_PW")' WITH MAX_USER_CONNECTIONS 3;"$'\n'
+  sql+="ALTER USER 'exporter'@'%' IDENTIFIED BY '$(sql_quote "$EXPORTER_PW")';"$'\n'
+  sql+="GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'exporter'@'%';"$'\n'
+  sql+="GRANT SELECT ON performance_schema.* TO 'exporter'@'%';"$'\n'
+  echo "계정 준비: exporter (모니터링)"
+fi
 
 if [ -z "$sql" ]; then
   echo "실행할 작업이 없습니다"

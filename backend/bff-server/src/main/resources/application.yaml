@@ -21,6 +21,14 @@ order-limits:
   max-amount: ${ORDER_MAX_AMOUNT:10000000000}
   max-open-items: ${ORDER_MAX_OPEN_ITEMS:100}
 
+# Redis 스트림 정리 (5분마다, StreamTrimJob)
+# 그룹이 있는 스트림은 모든 그룹이 처리한 레코드만 지우고, 그룹이 없는 스트림(DLQ)은 최근 dlq-max-len 건만 남김
+# emergency-max-len 을 넘으면 처리 전 레코드라도 잘라 Redis 메모리를 지킴 (오류 로그·알림)
+stream-trim:
+  dlq-max-len: ${STREAM_TRIM_DLQ_MAX_LEN:10000}
+  emergency-max-len: ${STREAM_TRIM_EMERGENCY_MAX_LEN:200000}
+  interval-ms: ${STREAM_TRIM_INTERVAL_MS:300000}
+
 # 리프레시 토큰 쿠키 (운영은 application-prod.yaml 에서 secure: true)
 auth:
   cookie:

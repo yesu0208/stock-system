@@ -1,0 +1,27 @@
+# 알림 → Slack (웹훅 URL 은 컨테이너 기동 때 ALERT_SLACK_WEBHOOK_URL 로 파일에 씀)
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: slack
+  group_by: ["alertname", "service"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: slack
+      repeat_interval: 30m
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url_file: /tmp/slack_webhook_url
+        send_resolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ if .Annotations.description }} — {{ .Annotations.description }}{{ end }}{{ "\n" }}{{ end }}'
+
+inhibit_rules:
+  - source_matchers: ['alertname="ServiceDown"']
+    target_matchers: ['alertname="HighServerErrorRate"']
+    equal: ["service"]

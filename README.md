@@ -117,8 +117,9 @@ k6 부하 테스트(초당 20 → 50 → 100건 주문)와 Prometheus/Grafana �
 | 일일 배치 중 한 사용자의 예외가 전체 배치를 롤백 | 랭크·레버리지 배치를 사용자/포지션 단위 트랜잭션으로 분리 |
 | 트레일링 스탑 고점·저점을 틱마다 DB에 쓰면 체결 처리가 지연 | 틱 처리에서는 변경 표시만 하고 스케줄러가 마지막 값만 모아 저장 |
 | 장 마감 후 들어온 주문이 응답 없이 사라짐 | 주문·자동주문·트레일링 스탑·OTOCO 컨슈머에 MARKET_CLOSED 오류 알림 추가 |
+| Redis Streams 가 끝없이 커져 메모리가 차면(noeviction) 주문·체결 쓰기가 실패 | 5분마다 모든 소비자 그룹이 처리한 레코드만 지움(XTRIM MINID), DLQ 는 최근 1만 건, 비상 상한 20만 건 + 알림 |
 | 장 운영 중 배포 시 체결과 시세가 중단 | GitHub Actions에서 평일 08:40~20:15 배포를 차단하고, 20:30 자동 배포 |
-| `/actuator` 엔드포인트 외부 노출 | ALB 리스너 규칙으로 외부 요청에 404 반환 |
+| `/actuator` 엔드포인트 외부 노출 | 현재 배포(EC2 + nginx)는 nginx 가 `/actuator` 를 bff 로 프록시하지 않고 404 반환 (Prometheus 는 내부망에서 직접 수집). 아래 Terraform 구조(ALB)로 옮기면 ALB 리스너 규칙으로 같은 처리 |
 
 ## 개발 환경
 - Intellij IDEA
@@ -153,6 +154,8 @@ k6 부하 테스트(초당 20 → 50 → 100건 주문)와 Prometheus/Grafana �
 #### Monitoring
 - Spring Boot Actuator
 - Prometheus + Grafana (Micrometer)
+- Alertmanager → Slack 장애 알림 (규칙 15개: 서버·Redis·MySQL 다운, 메모리·디스크, 스트림 지연·DLQ·비상 절단, outbox 적체, 시세 멈춤, 정산 불일치 등 / `deploy/monitoring`)
+- redis·mysqld·node exporter (Redis 메모리, MySQL 상태, 서버 디스크)
 
 #### Load Testing
 - k6
@@ -193,6 +196,23 @@ k6 부하 테스트(초당 20 → 50 → 100건 주문)와 Prometheus/Grafana �
 
 
 ## AWS 배포 구조 (+Terraform IaC)
+
+### 실제 배포: EC2 한 대
+실제 서비스([stock-system.cloud](https://stock-system.cloud))는 비용 문제로 **EC2 한 대**에 docker compose 로 배포되어 있습니다.
+- nginx(HTTPS, Let's Encrypt)가 프론트 정적 파일을 주고 `/api`·WebSocket 을 bff-server 로 넘김
+- bff·stock(A·B 그룹)·account 서버와 MySQL·Redis 가 같은 호스트의 내부 네트워크에서 동작
+- main 머지 시 GitHub Actions 가 이미지를 빌드해 GHCR 에 올리고 AWS SSM 으로 배포
+- 구성·운영 방법은 [deploy/README.md](deploy/README.md) 참고
+
+### 목표 구조: Terraform
+아래 그림은 AWS 관리형 서비스(ALB·ECS·RDS·ElastiCache 등) 기반의 목표 아키텍처이며, [`infrastructure/`](infrastructure)에 Terraform 코드로 작성되어 있습니다. 두 방식 모두 같은 이미지 빌드 파일(`backend/Dockerfile.module`)을 사용합니다.
+
+애플리케이션은 이 구조로 옮길 때 코드를 바꾸지 않도록 만들었습니다.
+- 설정은 환경 변수로만 받음 (DB 주소·계정, `REDIS_HOST` 등): EC2 의 `.env` 와 ECS 태스크 정의(Secrets Manager)가 같은 이름을 씀
+- bff-server 는 여러 대로 늘릴 수 있음: 서버 간 이벤트를 Redis Pub/Sub 로 받아 각 서버가 자기에게 연결된 사용자에게 보내고, 로그아웃 등 세션 폐기도 Redis 로 모든 서버에 전파
+- account-server 는 Redis Streams 컨슈머 그룹으로 여러 대가 나눠 처리
+- stock-server 는 종목 그룹(A·B)마다 1대, 장 마감 정리·일일 배치·크롤링은 Redis 분산 락으로 한 대만 실행
+- 프로필 이미지는 저장소 인터페이스(`ProfileImageStorage`) 뒤에 있어 S3 구현으로 바꿀 수 있음 (지금은 로컬 디스크)
 
 다음과 같은 배포구조를 채택하게 된 배경은 아래 Issue에서 확인할 수 있습니다.
 - [#111](https://github.com/yesu0208/stock-system/issues/111) 52. AWS(+Terraform IaC) 배포 채택

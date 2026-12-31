@@ -28,7 +28,9 @@ import static org.mockito.Mockito.verify;
 
 class MarketSnapshotRepositoriesTest {
 
-    private static final Duration TTL = Duration.ofSeconds(30);
+    private static final Duration TTL = Duration.ofSeconds(30);                 // 종목 상세
+    private static final Duration MAIN_TTL = Duration.ofMinutes(10);           // 국내 지수
+    private static final Duration GLOBAL_TTL = Duration.ofHours(2);            // 환율·세계 지수
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private StringRedisTemplate redisTemplate;
@@ -43,9 +45,9 @@ class MarketSnapshotRepositoriesTest {
     }
 
     /** save로 저장된 JSON을 꺼내 같은 키의 get 결과로 돌려주도록 설정 (저장 → 조회 왕복) */
-    private String capturedJson(String key) {
+    private String capturedJson(String key, Duration ttl) {
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
-        verify(valueOps).set(eq(key), json.capture(), eq(TTL));
+        verify(valueOps).set(eq(key), json.capture(), eq(ttl));
         given(valueOps.get(key)).willReturn(json.getValue());
         return json.getValue();
     }
@@ -62,12 +64,12 @@ class MarketSnapshotRepositoriesTest {
         }
 
         @Test
-        @DisplayName("market:main:snapshot 키에 30초간 저장하고, 같은 모양으로 다시 읽는다")
+        @DisplayName("market:main:snapshot 키에 10분간 저장하고, 같은 모양으로 다시 읽는다")
         void saveAndGet() {
             MarketMainResponse response = new MarketMainResponse(null, null, null);
 
             repository.save(response);
-            capturedJson("market:main:snapshot");
+            capturedJson("market:main:snapshot", MAIN_TTL);
 
             assertThat(repository.getLatest()).isEqualTo(response);
         }
@@ -88,7 +90,7 @@ class MarketSnapshotRepositoriesTest {
         @DisplayName("저장이 실패해도 예외를 던지지 않는다")
         void saveFails() {
             willThrow(new RedisConnectionFailureException("down"))
-                    .given(valueOps).set(anyString(), anyString(), eq(TTL));
+                    .given(valueOps).set(anyString(), anyString(), eq(MAIN_TTL));
 
             assertThatCode(() -> repository.save(new MarketMainResponse(null, null, null)))
                     .doesNotThrowAnyException();
@@ -107,12 +109,12 @@ class MarketSnapshotRepositoriesTest {
         }
 
         @Test
-        @DisplayName("market:global:snapshot 키에 30초간 저장하고, 같은 모양으로 다시 읽는다")
+        @DisplayName("market:global:snapshot 키에 2시간 저장하고, 같은 모양으로 다시 읽는다")
         void saveAndGet() {
             GlobalMarketResponse response = new GlobalMarketResponse(List.of());
 
             repository.save(response);
-            capturedJson("market:global:snapshot");
+            capturedJson("market:global:snapshot", GLOBAL_TTL);
 
             assertThat(repository.getLatest()).isEqualTo(response);
         }
@@ -130,7 +132,7 @@ class MarketSnapshotRepositoriesTest {
         @DisplayName("저장이 실패해도 예외를 던지지 않는다")
         void saveFails() {
             willThrow(new RedisConnectionFailureException("down"))
-                    .given(valueOps).set(anyString(), anyString(), eq(TTL));
+                    .given(valueOps).set(anyString(), anyString(), eq(GLOBAL_TTL));
 
             assertThatCode(() -> repository.save(new GlobalMarketResponse(List.of())))
                     .doesNotThrowAnyException();

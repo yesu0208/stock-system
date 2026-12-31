@@ -10,7 +10,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
+import java.time.Clock;
 
 @Component
 @RequiredArgsConstructor
@@ -18,10 +18,12 @@ import java.time.Duration;
 public class MarketIndexScheduler {
 
     private static final String LOCK_KEY = "market:main:lock";
-    private static final Duration LOCK_TTL = Duration.ofSeconds(8); // fixedRate(10s)보다 짧게
 
     private final NaverStockCrawlerClient naverStockCrawlerClient;
     private final StringRedisTemplate redisTemplate;
+    // 락 유지 시간 = 실제 주기: 장 시간 8초(10초마다), 그 밖 5분
+    private final CrawlSchedulePolicy crawlSchedulePolicy;
+    private final Clock clock;
     private final MarketMainSnapshotRepository snapshotRepository;
     private final MarketMainRedisPublisher publisher;
 
@@ -42,7 +44,7 @@ public class MarketIndexScheduler {
 
     private boolean tryAcquireLock() {
         Boolean acquired = redisTemplate.opsForValue()
-                .setIfAbsent(LOCK_KEY, "1", LOCK_TTL);
+                .setIfAbsent(LOCK_KEY, "1", crawlSchedulePolicy.indexLockTtl(clock.instant()));
         return Boolean.TRUE.equals(acquired);
     }
 }
