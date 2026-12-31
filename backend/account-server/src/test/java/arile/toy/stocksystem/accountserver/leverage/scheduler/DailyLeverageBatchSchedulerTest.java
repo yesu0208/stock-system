@@ -1,5 +1,7 @@
 package arile.toy.stocksystem.accountserver.leverage.scheduler;
 
+import arile.toy.stocksystem.accountserver.batch.entity.BatchStep;
+import arile.toy.stocksystem.accountserver.batch.service.BatchRunService;
 import arile.toy.stocksystem.accountserver.leverage.event.publisher.InterestAppliedPublisher;
 import arile.toy.stocksystem.accountserver.leverage.service.LeverageDailyBatchService;
 import arile.toy.stocksystem.accountserver.market.holiday.HolidayRegistry;
@@ -7,9 +9,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -111,5 +115,67 @@ class DailyLeverageBatchSchedulerTest {
 
         verify(redisTemplate).delete(LOCK_KEY);
         verifyNoInteractions(interestAppliedPublisher);
+    }
+
+    // 앞 단계 완료 확인
+    @Test
+    @DisplayName("앞 단계(SETTLE)가 끝나지 않았으면 실행하지 않고 락만 푼다")
+    void whenPrerequisiteNotDone_skips() {
+        var batchRunService = Mockito.mock(BatchRunService.class);
+        scheduler.setBatchRunService(batchRunService);
+        given(holidayRegistry.isHoliday(any(LocalDate.class))).willReturn(false);
+        givenLock(true);
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        given(batchRunService.today()).willReturn(today);
+        given(batchRunService.shouldRun(today, BatchStep.LEVERAGE,
+                BatchStep.SETTLE)).willReturn(false);
+
+        scheduler.run();
+
+        verifyNoInteractions(leverageDailyBatchService, interestAppliedPublisher);
+        verify(redisTemplate).delete(LOCK_KEY);
+        verify(batchRunService, never()).markRunning(any(), any());
+    }
+
+    @Test
+    @DisplayName("앞 단계가 끝났으면 RUNNING → 실행 → DONE 으로 기록한다")
+    void whenPrerequisiteDone_runsAndMarksDone() {
+        var batchRunService = Mockito.mock(BatchRunService.class);
+        scheduler.setBatchRunService(batchRunService);
+        given(holidayRegistry.isHoliday(any(LocalDate.class))).willReturn(false);
+        givenLock(true);
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        var step = BatchStep.LEVERAGE;
+        given(batchRunService.today()).willReturn(today);
+        given(batchRunService.shouldRun(today, step, BatchStep.SETTLE)).willReturn(true);
+
+        scheduler.run();
+
+        InOrder inOrder = inOrder(batchRunService, leverageDailyBatchService, interestAppliedPublisher);
+        inOrder.verify(batchRunService).markRunning(today, step);
+        inOrder.verify(leverageDailyBatchService).runDailyLeverageBatch();
+        inOrder.verify(interestAppliedPublisher).publish();
+        inOrder.verify(batchRunService).markDone(today, step);
+    }
+
+    @Test
+    @DisplayName("실행 중 예외가 나면 FAILED 로 기록하고 예외를 그대로 던진다 (다음 5분 확인 때 재시도)")
+    void whenFails_marksFailed() {
+        var batchRunService = Mockito.mock(BatchRunService.class);
+        scheduler.setBatchRunService(batchRunService);
+        given(holidayRegistry.isHoliday(any(LocalDate.class))).willReturn(false);
+        givenLock(true);
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        var step = BatchStep.LEVERAGE;
+        given(batchRunService.today()).willReturn(today);
+        given(batchRunService.shouldRun(today, step, BatchStep.SETTLE)).willReturn(true);
+        willThrow(new IllegalStateException("boom")).given(leverageDailyBatchService).runDailyLeverageBatch();
+
+        assertThatThrownBy(() -> scheduler.run()).isInstanceOf(IllegalStateException.class);
+
+        verify(batchRunService).markFailed(ArgumentMatchers.eq(today), ArgumentMatchers.eq(step),
+                ArgumentMatchers.contains("boom"));
+        verify(batchRunService, never()).markDone(any(), any());
+        verify(redisTemplate).delete(LOCK_KEY);
     }
 }
