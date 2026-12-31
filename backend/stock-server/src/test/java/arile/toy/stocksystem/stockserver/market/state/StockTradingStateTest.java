@@ -186,39 +186,16 @@ class StockTradingStateTest {
     }
 
     @Test
-    @DisplayName("개장 동시호가는 9시 정각 초기화 뒤에도 단일가 대기가 남아 시가 체결 틱을 단일가로 처리한다")
-    void openingAuction_survivesNineReset() {
+    @DisplayName("개장 동시호가의 단일가 대기는 9시가 지나도 남아 시가 체결 틱을 단일가로 처리한다")
+    void openingAuction_survivesNine() {
         StockTradingState state = stateAt("2026-12-23T23:50:05Z");   // 08:50:05
         state.onQuote(CODE, "B", 181_100);
 
-        at(state, "2026-12-24T00:00:00Z");
-        state.resetContinuity(CODE);
-        assertThat(state.isAuctionPending(CODE)).isTrue();
-
         at(state, "2026-12-24T00:00:07Z");
+        assertThat(state.isAuctionPending(CODE)).isTrue();
         assertThat(state.onTick(tick(180_000, 181_100), REGULAR)).isEqualTo(TickKind.AUCTION);
-        state.onQuote(CODE, "B", null);   // 9시 초기화 뒤 늦게 온 동시호가 호가
+        state.onQuote(CODE, "B", null);   // 시가 체결 뒤 늦게 온 동시호가 호가
         assertThat(state.isAuctionPending(CODE)).isFalse();
-    }
-
-    @Test
-    @DisplayName("접속매매 확인: 이 단계에서 받은 호가(0)와 보통 매매 체결 틱이 모두 있어야 하고, 호가가 5분 넘게 없으면 다시 모름")
-    void continuity() {
-        StockTradingState state = stateAt("2026-12-24T00:10:00Z");
-        assertThat(state.isContinuous(CODE)).isFalse();   // 재기동 직후: 상태 모름 → 기다림
-
-        state.onQuote(CODE, "0", null);
-        assertThat(state.isContinuous(CODE)).isFalse();   // 체결 틱이 아직 없음
-        state.onTick(tick(70_000, 69_000), REGULAR);
-        assertThat(state.isContinuous(CODE)).isTrue();
-
-        state.resetContinuity(CODE);
-        assertThat(state.isContinuous(CODE)).isFalse();   // 장 단계가 바뀌면 새 틱이 와야 함
-
-        state.onQuote(CODE, "0", null);
-        state.onTick(tick(70_000, 69_000), REGULAR);
-        at(state, "2026-12-24T00:15:01Z");
-        assertThat(state.isContinuous(CODE)).isFalse();   // 호가가 5분 넘게 없음
     }
 
     @Test
@@ -228,7 +205,7 @@ class StockTradingStateTest {
         state.onQuote(CODE, "0", null);
         state.onQuote(CODE, "C", null);
         assertThat(state.isViActive(CODE)).isTrue();
-        assertThat(state.isContinuous(CODE)).isFalse();
+        assertThat(state.isAuctionPending(CODE)).isTrue();
 
         at(state, "2026-12-24T01:02:10Z");
         state.onQuote(CODE, "0", null);
@@ -254,7 +231,7 @@ class StockTradingStateTest {
     }
 
     @Test
-    @DisplayName("애프터마켓 시작: 남은 단일가 대기·VI 를 지우고, 새 호가·체결 틱으로 접속매매를 확인한다")
+    @DisplayName("애프터마켓 시작: 남은 단일가 대기·VI 를 지우고, 다음 체결 틱은 접속매매")
     void afterMarket() {
         StockTradingState state = stateAt("2026-12-24T06:50:00Z");
         state.onQuote(CODE, "C", null);
@@ -266,7 +243,6 @@ class StockTradingStateTest {
 
         state.onQuote(CODE, "0", null);
         assertThat(state.onTick(tick(176_500, 181_100), REGULAR)).isEqualTo(TickKind.CONTINUOUS);
-        assertThat(state.isContinuous(CODE)).isTrue();
     }
 
     @Test

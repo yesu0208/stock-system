@@ -35,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * 들고 있는 것
  *  - 단일가 대기: 호가 시간 구분이 0 에서 다른 값으로 바뀌면 켜지고, 그 뒤 처음 오는 보통 매매 체결 틱(= 단일가 체결)에서 꺼짐
  *    (애프터마켓 시작 때도 꺼짐)
- *  - 접속매매 확인: 최근 호가 시간 구분·최근 체결 틱 장운영 코드 (장 단계가 정규장·애프터로 바뀌면 지움 → 새 틱이 와야 다시 확인)
  *  - VI: 호가·체결 시간 구분 C 이면 표시, 호가가 다른 값으로 바뀌거나 단일가 체결 틱이 오면 해제
  *    (그 종목 틱이 5분 넘게 없으면 표시만 해제)
  *  - 거래소 거래정지(TRHT_YN), 기준가(체결 틱 → 호가 틱), 마지막 실제 체결가, 마지막 틱 시각
@@ -58,7 +57,6 @@ public class StockTradingState {
     }
 
     static final long VI_MAX_MILLIS = 5 * 60 * 1000L;
-    static final long QUOTE_FRESH_MILLIS = 5 * 60 * 1000L;
     static final long VI_MIRROR_REFRESH_MILLIS = 60 * 1000L;
     public static final String VI_KEY_PREFIX = "trading:vi:";
     public static final String EXCHANGE_HALT_KEY_PREFIX = "trading:exchange-halt:";
@@ -79,8 +77,6 @@ public class StockTradingState {
     private final Map<String, Long> viMirroredAt = new ConcurrentHashMap<>();
     private final Map<String, Boolean> auctionPending = new ConcurrentHashMap<>();
     private final Map<String, String> lastQuoteHourClass = new ConcurrentHashMap<>();
-    private final Map<String, Long> lastQuoteMillis = new ConcurrentHashMap<>();
-    private final Map<String, String> lastTradeOperation = new ConcurrentHashMap<>();
     private final Map<String, Long> lastStockTickMillis = new ConcurrentHashMap<>();
     private final Map<String, String> lastTradeStateLog = new ConcurrentHashMap<>();
     /** 마지막 실제 체결가 (예상가 틱·시간외 종가 제외) — 트레일링 스탑 기준가를 서버가 정할 때 */
@@ -131,7 +127,6 @@ public class StockTradingState {
             return TickKind.OTHER;
         }
 
-        lastTradeOperation.put(stockCode, meta.marketOperationCode());
         TickKind kind = TickKind.OTHER;
         if (meta.regularTrade()) {
             boolean auction = auctionPending.remove(stockCode) != null || "3".equals(tick.tradingType());
@@ -161,7 +156,6 @@ public class StockTradingState {
 
         String code = hourClassCode == null || hourClassCode.isBlank() ? "0" : hourClassCode.trim();
         String before = lastQuoteHourClass.put(stockCode, code);
-        lastQuoteMillis.put(stockCode, now);
         if (!code.equals(before)) {
             log.info("Quote state changed. stockCode={}, hourClassCode={} -> {}", stockCode, before, code);
         }
@@ -185,39 +179,12 @@ public class StockTradingState {
     }
 
     /**
-     * 정규장 시작: 접속매매 확인 값만 지움 → 이 단계에서 호가·체결 틱을 새로 받아야 즉시 체결
-     * 단일가 대기·VI 와 마지막 호가 시간 구분은 유지 (9시 이후 오는 시가 단일가 체결 틱은 여전히 단일가)
-     */
-    public void resetContinuity(String stockCode) {
-        lastQuoteMillis.remove(stockCode);
-        lastTradeOperation.remove(stockCode);
-    }
-
-    /**
-     * 애프터마켓 시작: 접속매매 확인 값과 함께 남은 단일가 대기·VI 도 지움
+     * 애프터마켓 시작: 남은 단일가 대기·VI 를 지움
      * (애프터마켓은 처음부터 접속매매, 정규장의 단일가·VI 는 이어지지 않음)
      */
     public void resetForAfterMarket(String stockCode) {
-        resetContinuity(stockCode);
         auctionPending.remove(stockCode);
         clearVi(stockCode);
-    }
-
-    /**
-     * 지금 접속매매 중이라 최신 호가로 바로 체결해도 되는지
-     * (장 단계가 정규장·애프터인지는 호출하는 쪽이 확인)
-     *  - 이번 장 단계에서 받은 최근 호가의 시간 구분이 0, 그 호가가 5분 이내
-     *  - 이번 장 단계에서 받은 최근 체결 틱이 보통 매매(장운영 20)
-     *  - 단일가 체결을 기다리는 중이 아님
-     */
-    public boolean isContinuous(String stockCode) {
-        if (auctionPending.containsKey(stockCode)) {
-            return false;
-        }
-        Long quotedAt = lastQuoteMillis.get(stockCode);
-        return "0".equals(lastQuoteHourClass.get(stockCode))
-                && quotedAt != null && clock.millis() - quotedAt <= QUOTE_FRESH_MILLIS
-                && "20".equals(lastTradeOperation.get(stockCode));
     }
 
     /** 단일가 체결을 기다리는 중 (동시호가·VI) */

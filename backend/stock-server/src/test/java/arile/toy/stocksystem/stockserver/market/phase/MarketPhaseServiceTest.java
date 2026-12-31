@@ -49,15 +49,14 @@ class MarketPhaseServiceTest {
             then(marketPhasePublisher).should().publish(OPEN_STOCK, StockServerMarketPhase.OPEN);
         }
 
-        @DisplayName("정규장·애프터마켓이 시작되면 그 종목의 접속매매 판단을 초기화하고, 다른 단계에서는 그대로 둔다")
+        @DisplayName("애프터마켓이 시작되면 그 종목의 남은 단일가 대기·VI 를 지우고, 다른 단계에서는 그대로 둔다")
         @Test
-        void givenTradingSession_whenUpdating_thenResetsContinuity() {
+        void givenAfterMarket_whenUpdating_thenResetsAuctionState() {
             sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.OPEN);
             sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.CLOSING_CALL);
             sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.CLOSED);
             sut.updateMarketPhase(OPEN_STOCK, StockServerMarketPhase.AFTER);
 
-            then(stockTradingState).should().resetContinuity(OPEN_STOCK);
             then(stockTradingState).should().resetForAfterMarket(OPEN_STOCK);
             then(stockTradingState).shouldHaveNoMoreInteractions();
         }

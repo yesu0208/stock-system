@@ -86,10 +86,8 @@ public class MarketPhaseService {
         }
 
         registry.setPhase(stockCode, phase);
-        // 정규장·애프터마켓 시작: 이전 단계의 호가·체결로 접속매매를 판단하지 않게 (새 틱이 와야 즉시 체결)
-        if (phase == StockServerMarketPhase.OPEN) {
-            stockTradingState.resetContinuity(stockCode);
-        } else if (phase == StockServerMarketPhase.AFTER) {
+        // 애프터마켓 시작: 정규장에서 남은 단일가 대기·VI 를 이어 가지 않게
+        if (phase == StockServerMarketPhase.AFTER) {
             stockTradingState.resetForAfterMarket(stockCode);
         }
         marketPhasePublisher.publish(stockCode, phase);
