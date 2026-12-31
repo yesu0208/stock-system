@@ -32,6 +32,9 @@ public interface TradeOutboxRepository extends JpaRepository<TradeOutboxEntity, 
             """, nativeQuery = true)
     List<TradeOutboxEntity> lockPendingForGroup(@Param("publisherGroup") String publisherGroup);
 
+    /** 미발행 적체 알림용 */
+    long countByStatus(OutboxStatus status);
+
     /** 발행 끝난 지 오래된 이벤트 정리 */
     @Modifying
     @Query("delete from TradeOutboxEntity o where o.status = :status and o.publishedDateTime < :before")
