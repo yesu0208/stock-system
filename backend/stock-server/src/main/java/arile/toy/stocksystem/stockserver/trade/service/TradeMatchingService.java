@@ -73,9 +73,15 @@ public class TradeMatchingService {
                     broadcastQueuePosition(stockCode, OrderType.BUY);
                 }
             }
+            // 단일가(시가·종가·VI 해제): 체결가에 닿는 매수·매도를 각각 시장 체결량 안에서 체결
+            // 시장 물량과 체결하므로 우리 매수·매도가 둘 다 있어야 하는 것은 아님
             case "3" -> {
-                if (matchAndExecuteCallAuction(stockCode, tradePrice, leftQuantity)) {
+                boolean buys = matchAndExecuteBuySide(stockCode, tradePrice, leftQuantity);
+                boolean sells = matchAndExecuteSellSide(stockCode, tradePrice, leftQuantity);
+                if (buys) {
                     broadcastQueuePosition(stockCode, OrderType.BUY);
+                }
+                if (sells) {
                     broadcastQueuePosition(stockCode, OrderType.SELL);
                 }
             }
@@ -169,78 +175,6 @@ public class TradeMatchingService {
             executed = true;
 
             leftQuantity -= tradeResult.executedQuantity();
-        }
-        return executed;
-    }
-
-    private boolean matchAndExecuteCallAuction(String stockCode, int tradePrice, int leftQuantity) {
-
-        boolean executed = false;
-
-        while (leftQuantity > 0) {
-
-            OrderDto buy = orderQueueRegistry.peekBuy(stockCode).orElse(null);
-            OrderDto sell = orderQueueRegistry.peekSell(stockCode).orElse(null);
-
-            // 동시호가는 매수·매도가 모두 있고 둘 다 가격 조건을 만족해야 체결 (아니면 주문장 그대로)
-            if (buy == null || sell == null) break;
-            if (buy.orderPrice() < tradePrice || sell.orderPrice() > tradePrice) break;
-
-            int executable = Math.min(
-                    leftQuantity,
-                    Math.min(buy.remainingQuantity(), sell.remainingQuantity())
-            );
-
-            TradeResult sellResult;
-            try {
-                sellResult = tradeExecutionService.executeSellTrade(sell, tradePrice, executable);
-            } catch (OrderNotFoundException e) {
-                // 유령 매도 주문은 버리고(매수는 제자리) 다음 쌍으로
-                log.error("Dropping ghost order not found in DB. orderId={}", sell.orderId(), e);
-                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
-                continue;
-            } catch (Exception e) {
-                // 매도 체결 실패(롤백): 매수·매도 모두 제자리에 두고 중단
-                log.error("Call auction sell execution failed. orderId={}", sell.orderId(), e);
-                break;
-            }
-
-            if (sellResult != null) {
-                tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(sellResult.tradeEntity()));
-                // DB 기준 남은 수량, 매수는 실제 매도 체결 수량만큼만
-                finalizeOrderAfterExecution(sell, sellResult.remainingQuantity());
-                executable = sellResult.executedQuantity();
-                executed = true;
-            } else {
-                log.info("skip canceled order.");
-                orderQueueRegistry.orderCancel(sell.orderId(), stockCode);
-            }
-
-            TradeResult buyResult;
-            try {
-                buyResult = tradeExecutionService.executeBuyTrade(buy, tradePrice, executable);
-            } catch (OrderNotFoundException e) {
-                // 유령 매수 주문은 버림
-                log.error("Dropping ghost order not found in DB. orderId={}", buy.orderId(), e);
-                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
-                leftQuantity -= executable;
-                continue;
-            } catch (Exception e) {
-                // 매수 체결 실패(롤백): 매도는 이미 처리됐으므로 매수만 제자리에 두고 중단
-                log.error("Call auction buy execution failed. orderId={}", buy.orderId(), e);
-                break;
-            }
-
-            if (buyResult != null) {
-                tradeResponseEventPublisher.publish(TradeResponseEvent.fromEntity(buyResult.tradeEntity()));
-                finalizeOrderAfterExecution(buy, buyResult.remainingQuantity());
-                executed = true;
-            } else {
-                log.info("skip canceled order.");
-                orderQueueRegistry.orderCancel(buy.orderId(), stockCode);
-            }
-
-            leftQuantity -= executable;
         }
         return executed;
     }
