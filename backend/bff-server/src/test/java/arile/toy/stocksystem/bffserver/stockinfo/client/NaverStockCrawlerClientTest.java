@@ -178,16 +178,22 @@ class NaverStockCrawlerClientTest {
     // ===================== 외국인·기관 매매 =====================
 
     @Test
-    @DisplayName("외국인·기관 매매: 날짜·등락률·부호 있는 순매수를 변환하고, 다음 페이지가 비면 hasNext=false")
+    @DisplayName("외국인·기관 매매: KRX 정규장 기준 날짜·등락률·부호 있는 순매수를 변환하고, hasNext 를 그대로 쓴다")
     void foreignTrades() throws Exception {
-        server.expect(requestTo(containsString("/trend?tradeType=KRX&startIdx=0")))
+        server.expect(requestTo(containsString(
+                        "/api/stockSecurity/investor-trend/v2/domestic/005930/paged?exchangeType=all&size=10&index=0")))
                 .andRespond(withSuccess("""
-                        [{"bizdate": "20260924", "closePrice": "71000", "prevChangePrice": "1000", "upDownGb": "상승",
-                          "tradeVolume": "1000", "organPureBuyQuant": "-1500", "individualPureBuyQuant": "2000",
-                          "foreignerPureBuyQuant": "-500", "frgnStock": "3000000", "frgnHoldRatio": "50.5"}]
+                        {"hasNext": false, "items": [
+                          {"localTradedAt": "2026-09-24", "foreignHoldingStockQuantity": "3000000",
+                           "foreignHoldingRatio": "50.5",
+                           "krx": {"foreignNetVolume": "-500", "organizationNetVolume": "-1500",
+                                   "individualNetVolume": "2000", "closingPrice": "71200", "priceMovement": "rising",
+                                   "changePrice": "1200", "changeRate": "1.71",
+                                   "regularMarketClosingPrice": "71000", "regularMarketPriceMovement": "rising",
+                                   "regularMarketChangePrice": "1000", "regularMarketChangeRate": "1.43",
+                                   "tradingVolume": "1000"},
+                           "nxt": {"foreignNetVolume": "999999"}}]}
                         """, MediaType.APPLICATION_JSON));
-        server.expect(requestTo(containsString("/trend?tradeType=KRX&startIdx=1")))
-                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
 
         String result = json(client.getForeignInstitutionTrades("005930", 1));
 

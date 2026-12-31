@@ -64,22 +64,38 @@ class NaverStockCrawlerEdgeCaseTest {
     // ===================== 외국인·기관 매매 =====================
 
     @Test
-    @DisplayName("외국인·기관 매매: 다음 페이지에 항목이 있으면 hasNext=true, 응답이 null이면 빈 목록")
-    void foreignTrades_hasNextAndNull() throws Exception {
-        server.expect(requestTo(containsString("startIdx=0")))
+    @DisplayName("외국인·기관 매매: hasNext=true 를 그대로 쓰고, krx 가 없거나 정규장 값이 없으면 대체값 사용")
+    void foreignTrades_hasNextAndPartial() throws Exception {
+        server.expect(requestTo(containsString("index=1")))
+                .andRespond(withSuccess("""
+                        {"hasNext": true, "items": [
+                          {"localTradedAt": "2026-09-23"},
+                          {"localTradedAt": "2026-09-22",
+                           "krx": {"closingPrice": "70000", "changePrice": "-500", "changeRate": "-0.71",
+                                   "priceMovement": "falling"}}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        String result = json(client.getForeignInstitutionTrades("005930", 2));
+
+        assertThat(result).contains("true", "\"2026.09.23\"", "\"UNKNOWN\"", "\"0.00%\"",
+                "\"70,000\"", "\"DOWN\"", "\"-0.71%\"");
+    }
+
+    @Test
+    @DisplayName("외국인·기관 매매: 응답이 null 이면 빈 목록과 hasNext=false")
+    void foreignTrades_null() throws Exception {
+        server.expect(requestTo(containsString("index=0")))
                 .andRespond(withSuccess("null", MediaType.APPLICATION_JSON));
-        server.expect(requestTo(containsString("startIdx=1")))
-                .andRespond(withSuccess("[{\"bizdate\": \"20260923\"}]", MediaType.APPLICATION_JSON));
 
         String result = json(client.getForeignInstitutionTrades("005930", 1));
 
-        assertThat(result).contains("true");
+        assertThat(result).contains("false").doesNotContain("2026");
     }
 
     @Test
     @DisplayName("외국인·기관 매매: API가 실패하면 IllegalStateException")
     void foreignTrades_fails() {
-        fail("/api/domestic/detail/005930/trend");
+        fail("/api/stockSecurity/investor-trend/v2/domestic/005930/paged");
 
         assertThatThrownBy(() -> client.getForeignInstitutionTrades("005930", 1))
                 .isInstanceOf(IllegalStateException.class);
