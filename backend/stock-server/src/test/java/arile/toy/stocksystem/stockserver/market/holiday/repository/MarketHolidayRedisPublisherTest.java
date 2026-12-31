@@ -10,6 +10,7 @@ import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.BDDMockito.*;
@@ -52,5 +53,17 @@ class MarketHolidayRedisPublisherTest {
 
         assertThatCode(() -> sut.add(DATE)).doesNotThrowAnyException();
         assertThatCode(() -> sut.remove(DATE)).doesNotThrowAnyException();
+    }
+
+    @DisplayName("전체 동기화는 지우고-다시 채우기를 한 Lua 로 보낸다 (중복 제거·정렬, 비어 있으면 인자 없이 = 키 삭제)")
+    @Test
+    void whenReplacingAll_thenRunsReplaceScript() {
+        sut.replaceAll(List.of(LocalDate.of(2027, 1, 1), DATE, DATE));
+        sut.replaceAll(List.of());
+
+        then(redisTemplate).should().execute(MarketHolidayRedisPublisher.REPLACE_SCRIPT,
+                List.of("market:holidays"), "2026-12-31", "2027-01-01");
+        then(redisTemplate).should().execute(MarketHolidayRedisPublisher.REPLACE_SCRIPT,
+                List.of("market:holidays"));
     }
 }
