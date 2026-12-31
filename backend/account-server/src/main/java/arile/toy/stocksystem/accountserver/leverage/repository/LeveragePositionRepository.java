@@ -23,6 +23,9 @@ public interface LeveragePositionRepository extends JpaRepository<LeveragePositi
     /** 계좌 초기화 */
     void deleteByUsername(String username);
 
+    /** 기업 행위(분할·병합·배당) 대상 포지션 */
+    List<LeveragePositionEntity> findByStockCode(String stockCode);
+
     /** 마진콜/이자 배치가 전체를 순회할 때 사용 */
     List<LeveragePositionEntity> findAll();
 

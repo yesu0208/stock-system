@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 
@@ -28,6 +29,8 @@ public class BatchRunService {
     static final ZoneId KST = ZoneId.of("Asia/Seoul");
     /** 이 시각 이후 시도에서도 앞 단계가 끝나지 않았으면 오류 로그 (알림 대상) */
     static final LocalTime LAST_ATTEMPT = LocalTime.of(23, 55);
+    /** 애프터마켓이 끝나고 미체결 정리·정산이 시작되는 시각 */
+    static final LocalTime SETTLE_FROM = LocalTime.of(20, 0);
 
     private final BatchRunRepository batchRunRepository;
 
@@ -39,6 +42,17 @@ public class BatchRunService {
 
     public boolean isLastAttempt() {
         return !LocalTime.now(clock.withZone(KST)).isBefore(LAST_ATTEMPT);
+    }
+
+    /**
+     * 거래일 20:00 이후인데 오늘 정산(SETTLE)이 아직 끝나지 않았으면 true
+     * 그 사이에는 미체결 주문·예약이 남아 있어 보유 수량·현금을 바꾸면 정리·정산과 어긋남
+     */
+    public boolean isWaitingForSettle(boolean tradingDay) {
+        LocalDateTime now = LocalDateTime.now(clock.withZone(KST));
+        return tradingDay
+                && !now.toLocalTime().isBefore(SETTLE_FROM)
+                && !isDone(now.toLocalDate(), BatchStep.SETTLE);
     }
 
     @Transactional(readOnly = true)

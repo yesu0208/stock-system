@@ -14,4 +14,7 @@ public interface UserStockRepository extends JpaRepository<UserStockEntity, Long
 
     /** 계좌 초기화 */
     void deleteByUsername(String username);
+
+    /** 기업 행위(분할·병합·배당) 대상 보유자 */
+    List<UserStockEntity> findByStockCode(String stockCode);
 }

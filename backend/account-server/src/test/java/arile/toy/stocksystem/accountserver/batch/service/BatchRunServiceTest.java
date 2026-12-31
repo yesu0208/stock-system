@@ -89,4 +89,22 @@ class BatchRunServiceTest {
         assertThat(repository.findAll()).hasSize(2);
         assertThat(repository.findByRunDateAndStep(DAY, BatchStep.LEVERAGE).orElseThrow().getMessage()).isNull();
     }
+
+    @Test
+    @DisplayName("거래일 20:00 이후 오늘 정산이 끝나기 전까지만 정산 대기로 본다 (휴장일·20:00 전은 대기 아님)")
+    void waitingForSettle() {
+        target().clock = Clock.fixed(Instant.parse("2026-12-24T11:02:00Z"), ZoneOffset.UTC);   // 한국 20:02
+        assertThat(sut.isWaitingForSettle(true)).isTrue();
+        assertThat(sut.isWaitingForSettle(false)).isFalse();                                   // 휴장일
+
+        target().clock = Clock.fixed(Instant.parse("2026-12-24T10:59:00Z"), ZoneOffset.UTC);   // 한국 19:59
+        assertThat(sut.isWaitingForSettle(true)).isFalse();
+
+        target().clock = Clock.fixed(Instant.parse("2026-12-24T11:02:00Z"), ZoneOffset.UTC);
+        sut.markDone(DAY, BatchStep.SETTLE);
+        assertThat(sut.isWaitingForSettle(true)).isFalse();                                    // 정산 끝남
+
+        target().clock = Clock.fixed(Instant.parse("2026-12-24T23:30:00Z"), ZoneOffset.UTC);   // 다음 날 한국 08:30
+        assertThat(sut.isWaitingForSettle(true)).isFalse();
+    }
 }

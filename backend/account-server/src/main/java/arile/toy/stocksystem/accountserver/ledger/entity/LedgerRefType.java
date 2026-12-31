@@ -15,5 +15,9 @@ public enum LedgerRefType {
     /** 강제 청산 대금 − 대출 상환 (±) */
     LIQUIDATION,
     /** 계좌 초기화: 초기 자금 − 초기화 직전 잔고 (±) */
-    RESET
+    RESET,
+    /** 액면분할·병합 단주 대금 (+), 수량이 0 이 된 레버리지 포지션의 대출 상환 포함 (±) */
+    CORPORATE_ACTION,
+    /** 현금 배당 (+, 원천징수 세금은 TAX 로 −) */
+    DIVIDEND
 }
