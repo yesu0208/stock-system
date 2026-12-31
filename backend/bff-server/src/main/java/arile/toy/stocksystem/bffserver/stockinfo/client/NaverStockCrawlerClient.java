@@ -58,9 +58,10 @@ public class NaverStockCrawlerClient {
         NaverStockDetailResponse d = fetchDetail(code);
         NaverConsensusResponse consensus = fetchConsensus(code);
 
-        String opinion = consensus != null ? consensus.opinion() : "";
-        String targetPrice = consensus != null ? formatComma(consensus.targetPrice()) : "";
-        String consensusDate = consensus != null ? formatBizDate(consensus.date()) : "";
+        // 컨센서스 응답: 의견은 1~5 점수(investmentOpinionMean), 목표가는 소수 문자열, 날짜는 yyyy-MM-dd
+        String opinion = consensus != null && consensus.investmentOpinionMean() != null ? consensus.investmentOpinionMean() : "";
+        String targetPrice = consensus != null ? formatDecimalComma(consensus.targetPriceMean()) : "";
+        String consensusDate = consensus != null ? formatIsoDate(consensus.createdDateKst()) : "";
 
         return new StockInfo(
                 formatComma(d.marketSum()),
@@ -204,6 +205,24 @@ public class NaverStockCrawlerClient {
         } catch (Exception e) {
             log.warn("등락률 계산 실패. closePrice={}, prevChangePrice={}", closePriceRaw, prevChangePriceRaw, e);
             return "0.00%";
+        }
+    }
+
+    // "2026-12-24" → "2026.12.24"
+    private String formatIsoDate(String isoDate) {
+        if (isoDate == null) {
+            return "";
+        }
+        return formatBizDate(isoDate.replace("-", ""));
+    }
+
+    // "460000.00000" → "460,000" (목표가는 소수 문자열로 옴)
+    private String formatDecimalComma(String rawDecimal) {
+        try {
+            long value = new BigDecimal(rawDecimal.trim()).setScale(0, RoundingMode.HALF_UP).longValueExact();
+            return String.format("%,d", Math.abs(value));
+        } catch (Exception e) {
+            return rawDecimal == null ? "" : rawDecimal;
         }
     }
 
@@ -910,18 +929,21 @@ public class NaverStockCrawlerClient {
         );
     }
 
+    // 컨센서스 응답
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record NaverConsensusResponse(
             String itemCode,
-            String date,
-            String opinion,
-            String targetPrice
+            String createdDateKst,
+            String investmentOpinionMean,
+            String investmentOpinion,
+            String targetPriceMean
     ) {}
 
+    // 네이버 증권 컨센서스 API
     private NaverConsensusResponse fetchConsensus(String code) {
         try {
             return stockApiClient.get()
-                    .uri("/api/domestic/detail/{code}/consensus", code)
+                    .uri("/api/stockSecurity/items/v2/domestic/{code}/consensus", code)
                     .retrieve()
                     .body(NaverConsensusResponse.class);
         } catch (RestClientException e) {

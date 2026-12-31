@@ -110,17 +110,19 @@ class NaverStockCrawlerClientTest {
         }
 
         @Test
-        @DisplayName("종목 정보: 수치 포맷과 컨센서스(의견·목표가·날짜)를 담는다")
+        @DisplayName("종목 정보: 수치 포맷과 컨센서스(의견 점수·목표가·날짜)를 담는다")
         void stockInfo() {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
-            respond("/api/domestic/detail/005930/consensus",
-                    "{\"date\": \"20260920\", \"opinion\": \"매수\", \"targetPrice\": \"90000\"}");
+            respond("/api/stockSecurity/items/v2/domestic/005930/consensus", """
+                    {"itemCode": "005930", "createdDateKst": "2026-09-20", "investmentOpinionMean": "4.0",
+                     "investmentOpinion": "매수", "targetPriceMean": "90000.00000"}
+                    """);
 
             StockInfo info = client.getStockInfo("005930");
 
             assertThat(info.marketCap()).isEqualTo("4,230,000");
             assertThat(info.foreignRate()).isEqualTo("50.26%");
-            assertThat(info.opinion()).isEqualTo("매수");
+            assertThat(info.opinion()).isEqualTo("4.0");
             assertThat(info.targetPrice()).isEqualTo("90,000");
             assertThat(info.consensusDate()).isEqualTo("2026.09.20");
             assertThat(info.dividendYield()).isEqualTo("2.10%");
@@ -131,7 +133,7 @@ class NaverStockCrawlerClientTest {
         @DisplayName("종목 정보: 컨센서스 조회가 실패하면 의견·목표가·날짜만 비운다")
         void stockInfo_consensusFails() {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
-            fail("/api/domestic/detail/005930/consensus");
+            fail("/api/stockSecurity/items/v2/domestic/005930/consensus");
 
             StockInfo info = client.getStockInfo("005930");
 

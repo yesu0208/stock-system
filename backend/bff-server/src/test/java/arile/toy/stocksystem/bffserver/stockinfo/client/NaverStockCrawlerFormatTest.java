@@ -103,6 +103,20 @@ class NaverStockCrawlerFormatTest {
         assertThat((String) call("formatRate", close, change)).isEqualTo(expected);
     }
 
+    @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
+    @CsvSource(value = {"460000.00000, '460,000'", "1234.5, '1,235'", "abc, abc", "NULL, ''"}, nullValues = "NULL")
+    @DisplayName("formatDecimalComma: 소수 문자열 목표가를 정수 천 단위 쉼표로, 숫자가 아니면 원문")
+    void formatDecimalComma(String raw, String expected) {
+        assertThat((String) call("formatDecimalComma", raw)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
+    @CsvSource(value = {"2026-12-24, 2026.12.24", "NULL, ''"}, nullValues = "NULL")
+    @DisplayName("formatIsoDate: yyyy-MM-dd → yyyy.MM.dd")
+    void formatIsoDate(String raw, String expected) {
+        assertThat((String) call("formatIsoDate", raw)).isEqualTo(expected);
+    }
+
     // ===================== 날짜 =====================
 
     @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
