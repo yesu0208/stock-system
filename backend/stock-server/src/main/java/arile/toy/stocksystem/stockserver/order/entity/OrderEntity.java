@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.order.entity;
 
+import arile.toy.stocksystem.common.trade.TradingCosts;
 import arile.toy.stocksystem.stockserver.order.dto.LeverageRatio;
 import arile.toy.stocksystem.stockserver.order.dto.OrderExecutionType;
 import arile.toy.stocksystem.stockserver.order.dto.OrderOrigin;
@@ -105,9 +106,12 @@ public class OrderEntity {
         if (remainingQuantity == null || remainingQuantity <= 0 || remainingReservedFee == null) {
             return 0L;
         }
+        // 체결분 예약 = 내림(주문가 × 체결수량 × 요율), 마지막 체결이 남은 예약 전부
+        // 내림은 나눠도 합이 늘지 않고(floor(a)+floor(b) ≤ floor(a+b)) 매수 체결가 ≤ 주문가 → 실제 수수료 ≤ 예약
         long feeForThisFill = remainingQuantity.equals(executedQuantity)
                 ? remainingReservedFee
-                : Math.round((double) remainingReservedFee * executedQuantity / remainingQuantity);
+                : Math.min(remainingReservedFee,
+                TradingCosts.fee((long) orderPrice * executedQuantity));
 
         remainingReservedFee -= feeForThisFill;
         return feeForThisFill;

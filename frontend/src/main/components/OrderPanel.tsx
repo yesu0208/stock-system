@@ -23,7 +23,7 @@ import type { AutoCancelResultResponse } from "../../types/autoCancel";
 import type { TradeResponse } from "../../types/trade";
 import type { TrailingStopResultResponse, TrailingStopCancelResultResponse } from "../../types/trailingStop";
 import type { OtocoResultResponse, OtocoCancelResultResponse } from "../../types/otoco";
-import { calculateFee, calculateSellCost } from "../../utils/fee";
+import { calculateFee, calculateSellCost, FEE_RATE } from "../../utils/fee";
 import { useTradingStatus } from "../hooks/useTradingStatus";
 import { useMarketPhase } from "../context/MarketPhaseContext";
 
@@ -541,7 +541,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
                 return;
             }
 
-            const divisor = isCredit ? (1 / leverage + 0.00015) : (1 + 0.00015);
+            const divisor = isCredit ? (1 / leverage + FEE_RATE) : (1 + FEE_RATE);
             const budget = (account?.availableCash ?? 0) * ratio;
             const affordableQty = Math.floor(budget / (effectivePrice * divisor));
             setQuantity(clampQuantity(affordableQty));

@@ -3,6 +3,7 @@ package arile.toy.stocksystem.bffserver.account.service;
 import arile.toy.stocksystem.bffserver.account.dto.*;
 import arile.toy.stocksystem.bffserver.external.stock.message.BffServerStockSummaryTickMessage;
 import arile.toy.stocksystem.bffserver.external.stock.repository.BffServerStockSummaryRepository;
+import arile.toy.stocksystem.common.trade.TradingCosts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,8 +27,7 @@ public class AccountCalculator {
      *  이 값이 바뀌면 account-server 쪽도 함께 변경해야 한다. */
     private static final double MAINTENANCE_RATIO = 1.4; // 140%
 
-    private static final double FEE_RATE = 0.00015;
-    private static final double TAX_RATE = 0.0020;
+    // 수수료·세금 요율과 계산은 TradingCosts 한 곳
 
     @Value("${account.initial-balance}")
     private long initialBalance;
@@ -71,7 +71,7 @@ public class AccountCalculator {
             buyValue += totalAmount;
 
             // 평가손익 = 평가금액 - 매도비용(수수료+거래세) - 매입원금액
-            long sellCost = Math.round(curStockValue * (FEE_RATE + TAX_RATE));
+            long sellCost = TradingCosts.sellCost(curStockValue);
             long profitAmount = curStockValue - sellCost - totalCostAmount;
             // 수익률 = 평가손익 / 매입원금액 (현물은 대출금이 없어 매입원금액 = 투입원금액)
             double profitRate = totalCostAmount == 0 ? 0 : profitAmount * 100.0 / totalCostAmount;
@@ -143,7 +143,7 @@ public class AccountCalculator {
             long netValue = evaluationAmount - info.loanAmount();
 
             // 평가손익 = 평가금액 - 매도비용(수수료+거래세) - 매입원금액(costAmount) — 현물과 동일 공식, 대출금은 상쇄되어 등장하지 않음
-            long sellCost = Math.round(evaluationAmount * (FEE_RATE + TAX_RATE));
+            long sellCost = TradingCosts.sellCost(evaluationAmount);
             long profitAmount = evaluationAmount - sellCost - info.costAmount();
 
             // 투입원금액 = 매입원금액 - 대출금 (실제 내가 낸 증거금+수수료)

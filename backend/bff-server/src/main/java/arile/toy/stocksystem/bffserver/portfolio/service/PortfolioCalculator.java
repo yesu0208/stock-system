@@ -10,6 +10,7 @@ import arile.toy.stocksystem.bffserver.portfolio.dto.PortfolioResponse;
 import arile.toy.stocksystem.bffserver.portfolio.dto.PortfolioSectorItem;
 import arile.toy.stocksystem.bffserver.portfolio.dto.PortfolioStockItem;
 import arile.toy.stocksystem.bffserver.sector.SectorRegistry;
+import arile.toy.stocksystem.common.trade.TradingCosts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -20,9 +21,6 @@ import java.util.*;
 @RequiredArgsConstructor
 @Slf4j
 public class PortfolioCalculator {
-
-    private static final double FEE_RATE = 0.00015;
-    private static final double TAX_RATE = 0.0020;
 
     private final AccountPullService accountPullService;
     private final BffServerStockSummaryRepository stockSummaryRepository;
@@ -47,6 +45,7 @@ public class PortfolioCalculator {
                 .mapToLong(StockAmount::total)
                 .sum();
 
+        // 총자산 = 현금 + 현물 평가 + (레버리지 평가 − 대출) → AccountCalculator·account TotalAssetCalculator 와 같은 순자산 기준
         long totalAssetValue = cash + stockTotalValue;
 
         double cashRatio = ratio(cash, totalAssetValue);
@@ -79,7 +78,7 @@ public class PortfolioCalculator {
 
             long evaluationAmount = (long) stockInfo.quantity() * curPrice;
 
-            long sellCost = Math.round(evaluationAmount * (FEE_RATE + TAX_RATE));
+            long sellCost = TradingCosts.sellCost(evaluationAmount);
             long profit = evaluationAmount - sellCost - stockInfo.totalCostAmount();
 
             mergedByStock.computeIfAbsent(stockCode, k -> new StockAmount())
@@ -89,7 +88,7 @@ public class PortfolioCalculator {
 
     /**
      * 레버리지 포지션의 평가금액을 stockCode 기준으로 누적
-     * 대출금(loanAmount)은 차감하지 않고 quantity × curPrice 그대로 반영
+     * 평가금액(leverageAmount)은 quantity × curPrice 그대로 보여 주고, 총자산·비중(total)에는 대출을 뺀 순자산으로 반영
      * 포지션 key는 "stockCode:leverageRatio" 형식이며, 동일 종목의 여러 배율 포지션은 합산
      */
     private void accumulateLeverage(
@@ -120,11 +119,11 @@ public class PortfolioCalculator {
 
             long investedAmount = info.costAmount() - info.loanAmount();
 
-            long sellCost = Math.round(evaluationAmount * (FEE_RATE + TAX_RATE));
+            long sellCost = TradingCosts.sellCost(evaluationAmount);
             long profit = evaluationAmount - sellCost - info.costAmount();
 
             mergedByStock.computeIfAbsent(stockCode, k -> new StockAmount())
-                    .addLeverage(evaluationAmount, info.purchaseAmount(), marginAmount, investedAmount, profit);
+                    .addLeverage(evaluationAmount, info.purchaseAmount(), marginAmount, investedAmount, profit, info.loanAmount());
         }
     }
 
@@ -203,6 +202,7 @@ public class PortfolioCalculator {
         private long leverageEquityAmount = 0L;
         private long leverageInvestedAmount = 0L;
         private long leverageProfitAmount = 0L;
+        private long leverageLoanAmount = 0L;
 
         void addSpot(long amount, long buyAmount, long costAmount, long profit) {
             this.spot += amount;
@@ -211,8 +211,9 @@ public class PortfolioCalculator {
             this.spotProfitAmount += profit;
         }
 
-        void addLeverage(long amount, long buyAmount, long marginAmount, long investedAmount, long profit) {
+        void addLeverage(long amount, long buyAmount, long marginAmount, long investedAmount, long profit, long loanAmount) {
             this.leverage += amount;
+            this.leverageLoanAmount += loanAmount;
             this.leverageBuyAmount += buyAmount;
             this.leverageEquityAmount += marginAmount;
             this.leverageInvestedAmount += investedAmount;
@@ -221,7 +222,8 @@ public class PortfolioCalculator {
 
         long spot() { return spot; }
         long leverage() { return leverage; }
-        long total() { return spot + leverage; }
+        /** 순자산 기준 = 현물 평가 + 레버리지 평가 − 대출 */
+        long total() { return spot + leverage - leverageLoanAmount; }
 
         long spotBuyAmount() { return spotBuyAmount; }
         long spotProfitAmount() { return spotProfitAmount; }

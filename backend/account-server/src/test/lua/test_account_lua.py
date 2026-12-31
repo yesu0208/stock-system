@@ -283,3 +283,41 @@ def test_stale_stock_void_marks_only(r):
               ["account:u1", "account:req:old", "account:req:old:void"], [4, "005930", TTL, BEFORE])
     assert res == 4
     assert stocks(r)["005930"]["availableQuantity"] == 6
+
+
+# ---- 레버리지 포지션 하나만 원자적으로 ----
+
+def positions(r):
+    raw = r.hget("account:leverage:u1", "positions")
+    return json.loads(raw) if raw else None
+
+
+def test_leverage_position_upsert_keeps_other_positions(r):
+    other = {"quantity": 3, "availableQuantity": 3, "purchaseAmount": 300000, "costAmount": 300050,
+             "loanAmount": 100000, "marginStatus": "NORMAL"}
+    r.hset("account:leverage:u1", mapping={"positions": json.dumps({"000660:X1_5": other}), "marginStatus": "NORMAL"})
+    mine = {"quantity": 10, "availableQuantity": 6, "purchaseAmount": 2500000000, "costAmount": 2500375000,
+            "loanAmount": 1500000000, "marginStatus": "MARGIN_CALL"}
+
+    assert run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["005930:X2", json.dumps(mine)]) == 1
+
+    assert positions(r) == {"000660:X1_5": other, "005930:X2": mine}   # 큰 금액(25억)도 정확히
+    assert r.hget("account:leverage:u1", "marginStatus") == "NORMAL"     # 다른 필드는 그대로
+
+
+def test_leverage_position_overwrite_and_remove(r):
+    run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["005930:X2", json.dumps({"quantity": 1})])
+    run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["005930:X2", json.dumps({"quantity": 2})])
+    assert positions(r) == {"005930:X2": {"quantity": 2}}
+
+    run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["005930:X2", ""])
+    assert r.hget("account:leverage:u1", "positions") == "{}"             # 빈 목록은 {} (Java 가 빈 맵으로 읽음)
+
+    run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["000660:X2", ""])   # 없는 포지션 삭제
+    assert r.hget("account:leverage:u1", "positions") == "{}"
+
+
+def test_leverage_position_upsert_on_broken_json_starts_empty(r):
+    r.hset("account:leverage:u1", "positions", "not-json")
+    run(r, "leveragePositionUpsertScript", ["account:leverage:u1"], ["005930:X2", json.dumps({"quantity": 1})])
+    assert positions(r) == {"005930:X2": {"quantity": 1}}

@@ -14,11 +14,12 @@ class TradeCostCalculatorTest {
     @ParameterizedTest(name = "금액 {0} → 수수료 {1}")
     @CsvSource({
             "1000000, 150",  // 정확히 나누어떨어짐
-            "284000, 43",    // 42.6 → 올림
-            "4000, 1",       // 0.6 → 올림
-            "3000, 0"        // 0.45 → 내림
+            "284000, 42",    // 42.6 → 절사 (반올림이면 43)
+            "4000, 0",       // 0.6 → 절사 (반올림이면 1)
+            "6667, 1",       // 1.00005 → 1
+            "3000, 0"        // 0.45 → 절사
     })
-    @DisplayName("calculateFee: 금액의 0.015%를 반올림한다")
+    @DisplayName("calculateFee: 금액의 0.015%를 원 미만 절사한다")
     void calculateFee(long amount, long expected) {
         assertThat(calculator.calculateFee(amount)).isEqualTo(expected);
     }
@@ -27,10 +28,11 @@ class TradeCostCalculatorTest {
     @CsvSource({
             "1000000, 2000", // 정확히 나누어떨어짐
             "284000, 568",
-            "300, 1",        // 0.6 → 올림
-            "200, 0"         // 0.4 → 내림
+            "300, 0",        // 0.6 → 절사 (반올림이면 1)
+            "500, 1",        // 1.0 → 1
+            "200, 0"         // 0.4 → 절사
     })
-    @DisplayName("calculateTax: 금액의 0.2%를 반올림한다")
+    @DisplayName("calculateTax: 금액의 0.2%를 원 미만 절사한다")
     void calculateTax(long amount, long expected) {
         assertThat(calculator.calculateTax(amount)).isEqualTo(expected);
     }

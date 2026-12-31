@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(TradingInfoController.class)
 @Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class})
 @ActiveProfiles("test")
-@DisplayName("[Controller] 화면용 종목 거래 상태 API 테스트")
+@DisplayName("[Controller] 화면용 거래 정보 API 테스트")
 class TradingInfoControllerTest {
 
     @Autowired private MockMvc mockMvc;
@@ -39,6 +39,16 @@ class TradingInfoControllerTest {
     @MockitoBean private TokenRevocationService tokenRevocationService;
     @MockitoBean private UserService userService;
     @MockitoBean private SlackNotifier slackNotifier;
+
+    @Test
+    @DisplayName("거래 비용 요율을 돌려준다 (수수료 0.015%, 매도 세금 0.20%, 절사)")
+    void costRates() throws Exception {
+        mockMvc.perform(get("/api/v1/trading/cost-rates").with(user("u")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.feeRate").value(0.00015))
+                .andExpect(jsonPath("$.sellTaxRate").value(0.002))
+                .andExpect(jsonPath("$.rounding").value("FLOOR"));
+    }
 
     @Test
     @DisplayName("종목 거래 상태와 모의거래 가능 여부를 돌려준다")

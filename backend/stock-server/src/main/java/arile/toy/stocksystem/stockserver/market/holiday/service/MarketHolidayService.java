@@ -7,6 +7,8 @@ import arile.toy.stocksystem.stockserver.market.holiday.repository.MarketHoliday
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -35,13 +37,28 @@ public class MarketHolidayService {
         MarketHolidayEntity entity = marketHolidayRepository.findById(date)
                 .orElseGet(() -> marketHolidayRepository.save(MarketHolidayEntity.of(date, memo)));
 
-        marketHolidayRedisPublisher.add(date);
+        afterCommit(() -> marketHolidayRedisPublisher.add(date));   // DB 커밋 뒤 반영 (롤백되면 반영 안 함)
         return entity;
     }
 
     @Transactional
     public void removeHoliday(LocalDate date) {
         marketHolidayRepository.deleteById(date);
-        marketHolidayRedisPublisher.remove(date);
+        afterCommit(() -> marketHolidayRedisPublisher.remove(date));
+    }
+
+    /** 트랜잭션 안이면 커밋 뒤, 아니면 바로 (실패는 MarketHolidaySyncJob 이 다시 맞춤) */
+    private static void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
+        }
     }
 }

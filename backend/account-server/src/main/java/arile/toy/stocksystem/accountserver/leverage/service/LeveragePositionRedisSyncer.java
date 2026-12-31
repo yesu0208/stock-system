@@ -7,7 +7,6 @@ import arile.toy.stocksystem.accountserver.leverage.repository.LeverageAccountRe
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
@@ -15,10 +14,13 @@ public class LeveragePositionRedisSyncer {
 
     private final LeverageAccountRedisRepository leverageAccountRedisRepository;
 
+    /**
+     * 포지션 하나만 Redis 안에서 원자적으로 바꿈
+     * (JSON 전체를 읽고-고치고-쓰면 동시에 다른 포지션을 바꿀 때 한쪽 변경이 사라짐)
+     */
     public void sync(LeveragePositionEntity position) {
-        String username = position.getUsername();
-        Map<String, LeveragePositionInfo> positions = leverageAccountRedisRepository.getPositions(username);
-        positions.put(
+        leverageAccountRedisRepository.upsertPosition(
+                position.getUsername(),
                 LeverageAccountRedisRepository.positionKey(position.getStockCode(), position.getLeverageRatio()),
                 LeveragePositionInfo.of(
                         position.getQuantity(),
@@ -27,14 +29,11 @@ public class LeveragePositionRedisSyncer {
                         position.getCostAmount(),
                         position.getLoanAmount(),
                         position.getMarginStatus().name()
-                )
-        );
-        leverageAccountRedisRepository.savePositions(username, positions);
+                ));
     }
 
     public void remove(String username, String stockCode, LeverageRatio leverageRatio) {
-        Map<String, LeveragePositionInfo> positions = leverageAccountRedisRepository.getPositions(username);
-        positions.remove(LeverageAccountRedisRepository.positionKey(stockCode, leverageRatio));
-        leverageAccountRedisRepository.savePositions(username, positions);
+        leverageAccountRedisRepository.removePosition(username,
+                LeverageAccountRedisRepository.positionKey(stockCode, leverageRatio));
     }
 }

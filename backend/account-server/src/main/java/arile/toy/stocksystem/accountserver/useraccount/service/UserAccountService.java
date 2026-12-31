@@ -83,6 +83,19 @@ public class UserAccountService {
      */
     @Transactional
     public void settleAccounts(Set<String> usernames) {
+        syncFromDb(usernames, true);
+    }
+
+    /**
+     * 관리 작업(계좌 초기화·기업 행위)으로 DB 잔고·상태를 바꾼 뒤 Redis 를 DB 기준으로 다시 씀
+     * 정산과 같은 처리지만 일부러 바꾼 값이라 불일치(account.settlement.mismatch)로 세지 않음
+     */
+    @Transactional
+    public void rebuildAccounts(Set<String> usernames) {
+        syncFromDb(usernames, false);
+    }
+
+    private void syncFromDb(Set<String> usernames, boolean settlement) {
 
         int mismatched = 0;
         // 정산 시작 시각: 이 시각 이전에 잡힌 예약은 이번 정산으로 풀리므로, 늦게 도착한 그 환불은 무시됨
@@ -115,8 +128,10 @@ public class UserAccountService {
                     continue;
                 }
 
-                log.warn("Redis balance out of sync for user {}. DB balance={}, status={} / Redis available={}, reserved={}, status={}",
-                        username, dbBalance, dbStatus, redisAvailable, redisReserved, redisAccount.accountStatus());
+                if (settlement) {
+                    log.warn("Redis balance out of sync for user {}. DB balance={}, status={} / Redis available={}, reserved={}, status={}",
+                            username, dbBalance, dbStatus, redisAvailable, redisReserved, redisAccount.accountStatus());
+                }
             }
 
             // available = DB balance, reserved = 0 (stocks 필드는 건드리지 않음)
@@ -125,6 +140,11 @@ public class UserAccountService {
             userAccountRedisRepository.markSettled(username, settledAt);
             accountUpdateEventPublisher.publish(username);
             mismatched++;
+        }
+
+        if (!settlement) {
+            log.info("Account Redis rebuilt from DB for {} users. changed={}", usernames.size(), mismatched);
+            return;
         }
 
         // 불일치 건수 기록 (0 이 아니면 대사 필요 → 알림 대상)

@@ -3,6 +3,7 @@ package arile.toy.stocksystem.accountserver.leverage.repository;
 import arile.toy.stocksystem.accountserver.leverage.dto.LeveragePositionInfo;
 import arile.toy.stocksystem.accountserver.leverage.dto.LeverageRatio;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -10,9 +11,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,5 +127,40 @@ class LeverageAccountRedisRepositoryTest {
     void positionKey() {
         assertThat(LeverageAccountRedisRepository.positionKey("005930", LeverageRatio.X2)).isEqualTo("005930:X2");
         assertThat(LeverageAccountRedisRepository.positionKey("000660", LeverageRatio.X1_5)).isEqualTo("000660:X1_5");
+    }
+
+    // ===== 포지션 하나만 원자적으로 =====
+
+    @Test
+    @DisplayName("upsertPosition/removePosition: Lua 스크립트로 그 포지션 하나만 보낸다 (빈 문자열 = 삭제)")
+    @SuppressWarnings("unchecked")
+    void upsertAndRemove_useScript() throws Exception {
+        RedisScript<Long> script =
+                Mockito.mock(RedisScript.class);
+        repository.setLeveragePositionUpsertScript(script);
+        LeveragePositionInfo info = positions.get("005930:X2");
+
+        repository.upsertPosition(USERNAME, "005930:X2", info);
+        repository.removePosition(USERNAME, "000660:X1_5");
+
+        Mockito.verify(redisTemplate).execute(script, List.of(KEY), "005930:X2",
+                objectMapper.writeValueAsString(info));
+        Mockito.verify(redisTemplate).execute(script, List.of(KEY), "000660:X1_5", "");
+        Mockito.verifyNoInteractions(hashOps);
+    }
+
+    @Test
+    @DisplayName("스크립트가 없으면(단위 테스트 환경) JSON 전체를 읽고-고치고-써서 처리한다")
+    void upsertAndRemove_withoutScript_fallback() throws Exception {
+        given(hashOps.get(KEY, "positions")).willReturn(objectMapper.writeValueAsString(positions));
+        LeveragePositionInfo other = LeveragePositionInfo.of(3, 3, 300_000L, 300_050L, 100_000L, "NORMAL");
+
+        repository.upsertPosition(USERNAME, "000660:X1_5", other);
+
+        var captor = ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(hashOps).put(ArgumentMatchers.eq(KEY), ArgumentMatchers.eq("positions"), captor.capture());
+        Map<String, LeveragePositionInfo> saved = objectMapper.readValue((String) captor.getValue(),
+                new TypeReference<Map<String, LeveragePositionInfo>>() {});
+        assertThat(saved).containsOnlyKeys("005930:X2", "000660:X1_5");
     }
 }

@@ -453,4 +453,39 @@ public class AccountLuaConfig {
             return 1
         """, Long.class);
     }
+
+    /**
+     * 레버리지 포지션 하나만 원자적으로 바꿈 (account:leverage:{u} 의 positions JSON 안의 한 항목)
+     * 예약·환불(웹 스레드)과 체결 반영(스트림)이 동시에 돌아도 서로의 변경을 덮어쓰지 않게 Redis 안에서 처리
+     * KEYS[1] account:leverage:{username}
+     * ARGV[1] 포지션 키 ({종목}:{레버리지})
+     * ARGV[2] 포지션 JSON (빈 문자열이면 삭제)
+     * 저장된 JSON 이 깨져 있으면 빈 목록에서 시작 (Java getPositions 와 같은 처리)
+     */
+    @Bean
+    public DefaultRedisScript<Long> leveragePositionUpsertScript() {
+        return new DefaultRedisScript<>("""
+            local raw = redis.call('HGET', KEYS[1], 'positions')
+            local positions = {}
+            if raw and raw ~= '' then
+                local ok, decoded = pcall(cjson.decode, raw)
+                if ok and type(decoded) == 'table' then
+                    positions = decoded
+                end
+            end
+
+            if ARGV[2] == '' then
+                positions[ARGV[1]] = nil
+            else
+                positions[ARGV[1]] = cjson.decode(ARGV[2])
+            end
+
+            local encoded = '{}'
+            if next(positions) ~= nil then
+                encoded = cjson.encode(positions)
+            end
+            redis.call('HSET', KEYS[1], 'positions', encoded)
+            return 1
+        """, Long.class);
+    }
 }
