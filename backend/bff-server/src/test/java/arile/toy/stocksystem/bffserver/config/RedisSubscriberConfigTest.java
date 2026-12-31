@@ -6,6 +6,7 @@ import arile.toy.stocksystem.bffserver.market.phase.RedisInterestAppliedEventSub
 import arile.toy.stocksystem.bffserver.market.phase.RedisMarketCloseEventSubscriber;
 import arile.toy.stocksystem.bffserver.market.phase.RedisMarketPhaseEventSubscriber;
 import arile.toy.stocksystem.bffserver.market.phase.RedisRankUpdatedEventSubscriber;
+import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationBroadcaster;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.MessageListener;
@@ -30,9 +31,11 @@ class RedisSubscriberConfigTest {
     private final RedisGlobalMarketPhaseEventSubscriber globalPhase = mock(RedisGlobalMarketPhaseEventSubscriber.class);
     private final RedisInterestAppliedEventSubscriber interestApplied = mock(RedisInterestAppliedEventSubscriber.class);
     private final RedisRankUpdatedEventSubscriber rankUpdated = mock(RedisRankUpdatedEventSubscriber.class);
+    private final WebSocketSessionRevocationBroadcaster sessionRevocation = mock(WebSocketSessionRevocationBroadcaster.class);
 
     private final RedisSubscriberConfig config = new RedisSubscriberConfig(
-            connectionFactory, stockSummary, marketClose, marketPhase, globalPhase, interestApplied, rankUpdated);
+            connectionFactory, stockSummary, marketClose, marketPhase, globalPhase, interestApplied, rankUpdated,
+            sessionRevocation);
 
     @Test
     @DisplayName("각 구독자를 약속된 채널에 등록한 리스너 컨테이너를 생성한다")
@@ -45,12 +48,14 @@ class RedisSubscriberConfigTest {
         Map<MessageListener, Collection<Topic>> listenerTopics =
                 (Map<MessageListener, Collection<Topic>>) ReflectionTestUtils.getField(container, "listenerTopics");
 
-        assertThat(listenerTopics).hasSize(6);
+        assertThat(listenerTopics).hasSize(7);
         assertThat(listenerTopics.get(stockSummary)).containsExactly(new ChannelTopic("summary:event"));
         assertThat(listenerTopics.get(marketClose)).containsExactly(new ChannelTopic("market:close"));
         assertThat(listenerTopics.get(marketPhase)).containsExactly(new ChannelTopic("market-phase"));
         assertThat(listenerTopics.get(globalPhase)).containsExactly(new ChannelTopic("market:global-phase"));
         assertThat(listenerTopics.get(interestApplied)).containsExactly(new ChannelTopic("account:interest-applied"));
         assertThat(listenerTopics.get(rankUpdated)).containsExactly(new ChannelTopic("account:rank-updated"));
+        assertThat(listenerTopics.get(sessionRevocation))
+                .containsExactly(new ChannelTopic(WebSocketSessionRevocationBroadcaster.CHANNEL));
     }
 }

@@ -5,8 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.connection.DefaultMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.listener.ChannelTopic;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 
 import java.nio.charset.StandardCharsets;
 
@@ -20,22 +18,13 @@ import static org.mockito.Mockito.verify;
 class WebSocketSessionRevocationBroadcasterTest {
 
     private final StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-    private final RedisMessageListenerContainer container = mock(RedisMessageListenerContainer.class);
     private final WebSocketSessionRegistry sessionRegistry = mock(WebSocketSessionRegistry.class);
     private final WebSocketSessionRevocationBroadcaster sut =
-            new WebSocketSessionRevocationBroadcaster(redisTemplate, container, sessionRegistry);
+            new WebSocketSessionRevocationBroadcaster(redisTemplate, sessionRegistry);
 
     private static DefaultMessage message(String body) {
         return new DefaultMessage(WebSocketSessionRevocationBroadcaster.CHANNEL.getBytes(StandardCharsets.UTF_8),
                 body.getBytes(StandardCharsets.UTF_8));
-    }
-
-    @Test
-    @DisplayName("시작할 때 폐기 알림 채널을 구독한다")
-    void subscribe() {
-        sut.subscribe();
-
-        verify(container).addMessageListener(sut, new ChannelTopic(WebSocketSessionRevocationBroadcaster.CHANNEL));
     }
 
     @Test
