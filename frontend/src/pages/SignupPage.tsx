@@ -4,6 +4,7 @@ import axios from 'axios'
 import './SignupPage.css'
 import LoginBackground from './LoginBackground'
 import { signUp, checkUsernameAPI, checkNicknameAPI } from '../api/auth'
+import { PASSWORD_MAX_LENGTH, isPasswordLengthOk, sanitizePassword } from '../utils/passwordRule'
 
 interface Props {
     onNavigateToLogin: () => void
@@ -81,7 +82,7 @@ export default function SignupPage({ onNavigateToLogin }: Props) {
     const nicknameLengthOk = nickname.length >= 2 && nickname.length <= 10
     const nicknameFormatOk = /^[a-z0-9가-힣]+$/.test(nickname)
 
-    const pwLengthOk = pw.length >= 8
+    const pwLengthOk = isPasswordLengthOk(pw)
     const pwLowerOk = /[a-z]/.test(pw)
     const pwNumberOk = /[0-9]/.test(pw)
     const pwSpecialOk = /[!@#$%^&*]/.test(pw)
@@ -170,7 +171,7 @@ export default function SignupPage({ onNavigateToLogin }: Props) {
 
         if (!pwLengthOk || !pwLowerOk || !pwNumberOk || !pwSpecialOk) {
             setPwInvalid(true)
-            setError('비밀번호 조건을 확인해주세요. \n(8자 이상, 소문자/숫자/특수문자 포함)')
+            setError('비밀번호 조건을 확인해주세요. \n(8~20자, 소문자/숫자/특수문자 포함)')
             return
         }
 
@@ -270,7 +271,7 @@ export default function SignupPage({ onNavigateToLogin }: Props) {
                     <div className="signup-rules-group">
                         <p className="signup-rules-group__label">비밀번호</p>
                         <ul className="signup-rules-list">
-                            <SignupRuleItem ok={pwLengthOk}>8자 이상</SignupRuleItem>
+                            <SignupRuleItem ok={pwLengthOk}>8~20자</SignupRuleItem>
                             <SignupRuleItem ok={pwLowerOk}>영어 소문자 포함</SignupRuleItem>
                             <SignupRuleItem ok={pwNumberOk}>숫자 포함</SignupRuleItem>
                             <SignupRuleItem ok={pwSpecialOk}>특수문자 포함 (!@#$%^&*)</SignupRuleItem>
@@ -329,10 +330,11 @@ export default function SignupPage({ onNavigateToLogin }: Props) {
                                 <div className="signup-field__input-wrap">
                                     <input
                                         id="signup-pw"
+                                        maxLength={PASSWORD_MAX_LENGTH}
                                         type={showPw ? 'text' : 'password'}
                                         value={pw}
                                         onChange={(e) => {
-                                            setPw(e.target.value.replace(/[^a-z0-9!@#$%^&*]/g, ''))
+                                            setPw(sanitizePassword(e.target.value))
                                             if (pwInvalid) setPwInvalid(false)
                                         }}
                                         placeholder="비밀번호를 입력하세요"
@@ -358,10 +360,11 @@ export default function SignupPage({ onNavigateToLogin }: Props) {
                                 <div className="signup-field__input-wrap">
                                     <input
                                         id="signup-pw-confirm"
+                                        maxLength={PASSWORD_MAX_LENGTH}
                                         type={showPwConfirm ? 'text' : 'password'}
                                         value={pwConfirm}
                                         onChange={(e) => {
-                                            setPwConfirm(e.target.value.replace(/[^a-z0-9!@#$%^&*]/g, ''))
+                                            setPwConfirm(sanitizePassword(e.target.value))
                                             if (pwConfirmInvalid) setPwConfirmInvalid(false)
                                         }}
                                         placeholder="비밀번호를 다시 입력하세요"

@@ -4,6 +4,7 @@ import './LoginPage.css'
 import LoginBackground from './LoginBackground'
 import { tokenStorage } from '../utils/token'
 import { login } from '../api/auth'
+import { PASSWORD_MAX_LENGTH } from '../utils/passwordRule'
 import { useMarketData } from '../main/context/MarketDataContext'
 import { useMarketPhase, getPhaseColor } from '../main/context/MarketPhaseContext'
 
@@ -248,6 +249,7 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
                             <div className="login-field__input-wrap">
                                 <input
                                     id="login-pw"
+                                    maxLength={PASSWORD_MAX_LENGTH}
                                     type={showPw ? 'text' : 'password'}
                                     value={password}
                                     onChange={(e) => {

@@ -5,6 +5,7 @@ import { refreshAccessToken } from "../../api/auth";
 import { useMsg } from "../context/MsgContext";
 import { FiEye, FiEyeOff, FiCheck, FiX } from "react-icons/fi";
 import "./PasswordModifyModal.css";
+import { PASSWORD_MAX_LENGTH, isPasswordLengthOk, sanitizePassword } from "../../utils/passwordRule";
 
 interface Props {
     open: boolean;
@@ -54,7 +55,7 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
         }
     }, [errorMsg]);
 
-    const pwLengthOk = newPassword.length >= 8;
+    const pwLengthOk = isPasswordLengthOk(newPassword);
     const pwLowerOk = /[a-z]/.test(newPassword);
     const pwNumberOk = /[0-9]/.test(newPassword);
     const pwSpecialOk = /[!@#$%^&*]/.test(newPassword);
@@ -140,6 +141,7 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
                     <div className="pwm-field__input-wrap">
                         <input
                             id="pwm-current"
+                            maxLength={PASSWORD_MAX_LENGTH}
                             type={showCurrentPw ? "text" : "password"}
                             value={currentPassword}
                             onChange={(e) => {
@@ -168,10 +170,11 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
                     <div className="pwm-field__input-wrap">
                         <input
                             id="pwm-new"
+                            maxLength={PASSWORD_MAX_LENGTH}
                             type={showNewPw ? "text" : "password"}
                             value={newPassword}
                             onChange={(e) => {
-                                setNewPassword(e.target.value);
+                                setNewPassword(sanitizePassword(e.target.value));
                                 if (newPwInvalid) setNewPwInvalid(false);
                             }}
                             placeholder="새 비밀번호를 입력하세요"
@@ -196,10 +199,11 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
                     <div className="pwm-field__input-wrap">
                         <input
                             id="pwm-new-confirm"
+                            maxLength={PASSWORD_MAX_LENGTH}
                             type={showNewPwConfirm ? "text" : "password"}
                             value={newPasswordConfirm}
                             onChange={(e) => {
-                                setNewPasswordConfirm(e.target.value);
+                                setNewPasswordConfirm(sanitizePassword(e.target.value));
                                 if (newPwConfirmInvalid) setNewPwConfirmInvalid(false);
                             }}
                             placeholder="새 비밀번호를 다시 입력하세요"
@@ -220,7 +224,7 @@ export default function PasswordModifyModal({ open, onClose }: Props) {
                 </div>
 
                 <ul className="pwm-rules">
-                    <PwRuleItem ok={pwLengthOk}>8자 이상</PwRuleItem>
+                    <PwRuleItem ok={pwLengthOk}>8~20자</PwRuleItem>
                     <PwRuleItem ok={pwLowerOk}>영어 소문자 포함</PwRuleItem>
                     <PwRuleItem ok={pwNumberOk}>숫자 포함</PwRuleItem>
                     <PwRuleItem ok={pwSpecialOk}>특수문자 포함 (!@#$%^&*)</PwRuleItem>
