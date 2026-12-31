@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * bff 1차 주문 점검 — 바로 400 으로 알려 주기 위함 (최종 점검은 stock-server PreTradeCheckService)
- *  - 지정가 호가 단위(KRX 단일 호가단위, common KrxPriceRules — stock-server 와 같은 표)
+ *  - 주문 가격 호가 단위(KRX 단일 호가단위, common KrxPriceRules — stock-server 와 같은 표)
  *  - 1회 수량·금액 상한 (착오 주문 방지)
  *  - 사용자별 미체결 주문·자동주문·트레일링·OTOCO·알림 개수 상한 (각자의 Redis 응답 캐시 크기)
  * 가격제한폭(기준가 ±30%)은 기준가를 아는 stock-server 가 검사
@@ -42,13 +42,11 @@ public class PreTradeGuard {
         this.maxOpenItems = maxOpenItems;
     }
 
-    /** 일반 주문: 지정가면 호가 단위·금액, 시장가는 가격을 서버가 정하므로 수량만 */
-    public void checkOrder(String username, Integer price, Integer quantity, boolean limit) {
+    /** 일반 주문: 호가 단위·금액 (시장가도 화면이 보낸 상대편 최우선 호가 가격으로) */
+    public void checkOrder(String username, Integer price, Integer quantity) {
         checkQuantity(quantity);
-        if (limit) {
-            checkTick(price);
-            checkAmount(price, quantity);
-        }
+        checkTick(price);
+        checkAmount(price, quantity);
         checkOpenCount(username, ORDER_KEY_PREFIX, "미체결 주문");
     }
 

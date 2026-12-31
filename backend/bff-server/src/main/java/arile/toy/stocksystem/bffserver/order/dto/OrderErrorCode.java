@@ -12,8 +12,7 @@ public enum OrderErrorCode {
     QUANTITY_LIMIT_EXCEEDED("[주문 거절] 1회 주문 수량 한도를 넘었습니다."),
     AMOUNT_LIMIT_EXCEEDED("[주문 거절] 1회 주문 금액 한도를 넘었습니다."),
     TRADING_HALTED("[주문 거절] 지금은 이 종목의 거래가 중단되어 주문을 받을 수 없습니다."),
-    MARKET_ORDER_NOT_ALLOWED("[주문 거절] 애프터마켓에서는 시장가 주문을 할 수 없습니다. 지정가로 주문해 주세요."),
-    PRICE_UNAVAILABLE("[주문 거절] 기준가를 확인할 수 없어 시장가 주문을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    MARKET_ORDER_NOT_ALLOWED("[주문 거절] 애프터마켓에서는 시장가 주문을 할 수 없습니다. 지정가로 주문해 주세요.");
 
     private final String userMessage;
 

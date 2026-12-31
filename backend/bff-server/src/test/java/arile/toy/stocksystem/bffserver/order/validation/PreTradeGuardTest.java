@@ -45,11 +45,11 @@ class PreTradeGuardTest {
     @Test
     @DisplayName("호가 단위에 맞는 지정가는 통과, 아니면 400 (그 가격대의 호가 단위를 알려 줌)")
     void tick() {
-        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 70_100, 10, true));
-        assertBadRequest(() -> sut.checkOrder("u", 70_150, 10, true), "100원 단위");
-        assertBadRequest(() -> sut.checkOrder("u", 5_003, 10, true), "10원 단위");
-        assertBadRequest(() -> sut.checkOrder("u", 700_500, 1, true), "1,000원 단위");
-        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 1_999, 10, true));   // 2,000원 미만은 1원 단위
+        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 70_100, 10));
+        assertBadRequest(() -> sut.checkOrder("u", 70_150, 10), "100원 단위");
+        assertBadRequest(() -> sut.checkOrder("u", 5_003, 10), "10원 단위");
+        assertBadRequest(() -> sut.checkOrder("u", 700_500, 1), "1,000원 단위");
+        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 1_999, 10));   // 2,000원 미만은 1원 단위
     }
 
     @Test
@@ -62,17 +62,11 @@ class PreTradeGuardTest {
     }
 
     @Test
-    @DisplayName("시장가는 가격을 서버가 정하므로 호가 단위·금액을 보지 않는다")
-    void market_skipsPrice() {
-        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 70_150, 10, false));
-    }
-
-    @Test
     @DisplayName("수량 0·상한 초과, 금액 상한 초과는 400")
     void quantityAndAmount() {
-        assertBadRequest(() -> sut.checkOrder("u", 70_000, 1_000_001, true), "수량");
-        assertBadRequest(() -> sut.checkOrder("u", 70_000, 0, false), "수량");
-        assertBadRequest(() -> sut.checkOrder("u", 500_000, 21_000, true), "금액");   // 105억
+        assertBadRequest(() -> sut.checkOrder("u", 70_000, 1_000_001), "수량");
+        assertBadRequest(() -> sut.checkOrder("u", 70_000, 0), "수량");
+        assertBadRequest(() -> sut.checkOrder("u", 500_000, 21_000), "금액");   // 105억
         assertBadRequest(() -> sut.checkAutoOrder("u", 500_000, 21_000), "금액");
         assertBadRequest(() -> sut.checkOtoco("u", 500_000, 21_000, null, null), "금액");
         assertBadRequest(() -> sut.checkTrailingStop("u", 70_000, 1_000_001), "수량");
@@ -85,7 +79,7 @@ class PreTradeGuardTest {
         given(hashOps.size("user:order:u")).willReturn(100L);
         given(hashOps.size("user:alert:u")).willReturn(99L);
 
-        assertBadRequest(() -> sut.checkOrder("u", 70_000, 1, true), "최대 100건");
+        assertBadRequest(() -> sut.checkOrder("u", 70_000, 1), "최대 100건");
         assertThatNoException().isThrownBy(() -> sut.checkAlert("u"));
 
         given(hashOps.size("user:auto:order:u")).willReturn(100L);
@@ -101,7 +95,7 @@ class PreTradeGuardTest {
     void redisFailure_allows() {
         given(hashOps.size("user:order:u")).willThrow(new QueryTimeoutException("down"));
 
-        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 70_000, 1, true));
+        assertThatNoException().isThrownBy(() -> sut.checkOrder("u", 70_000, 1));
     }
 
     @Test

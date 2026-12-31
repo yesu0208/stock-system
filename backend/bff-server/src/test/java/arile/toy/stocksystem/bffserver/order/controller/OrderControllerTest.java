@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -192,17 +193,16 @@ class OrderControllerTest {
     }
 
     @Test
-    @DisplayName("지정가는 호가 단위·금액까지, 시장가는 수량·개수만 1차 점검한다")
+    @DisplayName("지정가·시장가 모두 받은 가격으로 1차 점검한다 (시장가 가격 = 화면의 상대편 최우선 호가)")
     void order_runsPreTradeGuard() throws Exception {
         mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isOk());
-        verify(preTradeGuard).checkOrder("user1", 70_000, 10, true);
-
         mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content("""
                         {"stockCode": "005930", "orderType": "BUY", "orderPrice": 70000, "orderQuantity": 10, "orderExecutionType": "MARKET"}
                         """))
                 .andExpect(status().isOk());
-        verify(preTradeGuard).checkOrder("user1", 70_000, 10, false);
+
+        verify(preTradeGuard, times(2)).checkOrder("user1", 70_000, 10);
     }
 
     @Test
@@ -210,7 +210,7 @@ class OrderControllerTest {
     void order_guardRejects() throws Exception {
         BDDMockito.willThrow(new ClientErrorException(
                         HttpStatus.BAD_REQUEST, "호가 단위에 맞지 않는 가격입니다."))
-                .given(preTradeGuard).checkOrder("user1", 70_000, 10, true);
+                .given(preTradeGuard).checkOrder("user1", 70_000, 10);
 
         mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isBadRequest())
