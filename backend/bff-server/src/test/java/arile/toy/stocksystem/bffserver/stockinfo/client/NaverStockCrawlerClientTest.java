@@ -110,17 +110,19 @@ class NaverStockCrawlerClientTest {
         }
 
         @Test
-        @DisplayName("종목 정보: 수치 포맷과 컨센서스(의견·목표가·날짜)를 담는다")
+        @DisplayName("종목 정보: 수치 포맷과 컨센서스(의견 점수·목표가·날짜)를 담는다")
         void stockInfo() {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
-            respond("/api/domestic/detail/005930/consensus",
-                    "{\"date\": \"20260920\", \"opinion\": \"매수\", \"targetPrice\": \"90000\"}");
+            respond("/api/stockSecurity/items/v2/domestic/005930/consensus", """
+                    {"itemCode": "005930", "createdDateKst": "2026-09-20", "investmentOpinionMean": "4.0",
+                     "investmentOpinion": "매수", "targetPriceMean": "90000.00000"}
+                    """);
 
             StockInfo info = client.getStockInfo("005930");
 
             assertThat(info.marketCap()).isEqualTo("4,230,000");
             assertThat(info.foreignRate()).isEqualTo("50.26%");
-            assertThat(info.opinion()).isEqualTo("매수");
+            assertThat(info.opinion()).isEqualTo("4.0");
             assertThat(info.targetPrice()).isEqualTo("90,000");
             assertThat(info.consensusDate()).isEqualTo("2026.09.20");
             assertThat(info.dividendYield()).isEqualTo("2.10%");
@@ -131,7 +133,7 @@ class NaverStockCrawlerClientTest {
         @DisplayName("종목 정보: 컨센서스 조회가 실패하면 의견·목표가·날짜만 비운다")
         void stockInfo_consensusFails() {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
-            fail("/api/domestic/detail/005930/consensus");
+            fail("/api/stockSecurity/items/v2/domestic/005930/consensus");
 
             StockInfo info = client.getStockInfo("005930");
 
@@ -145,11 +147,13 @@ class NaverStockCrawlerClientTest {
         void detailExtra() throws Exception {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
             respond("/api/domestic/detail/005930/sosok", "{\"sosok\": \"KOSPI\"}");
-            respond("/api/domestic/detail/005930/traderInfo", """
-                    {"sellQuant": "1000", "buyQuant": "3000", "quant": "-2000",
-                     "traderList": [
-                       {"display_name": "A증권", "sellQuant": "500", "buyQuant": "100"},
-                       {"display_name": "B증권", "sellQuant": "100", "buyQuant": "900"}]}
+            // 거래원 응답: ask = 매도, bid = 매수
+            respond("/api/stockSecurity/items/v2/domestic/005930/broker-trades", """
+                    {"tradingDateKst": "2026-09-24",
+                     "foreignEstimate": {"askVolume": "1000", "bidVolume": "3000", "netVolume": "-2000"},
+                     "items": [
+                       {"brokerDisplayName": "A증권", "askVolume": "500", "bidVolume": "100"},
+                       {"brokerDisplayName": "B증권", "askVolume": "100", "bidVolume": "900"}]}
                     """);
 
             String result = json(client.getStockDetailExtra("005930"));
@@ -163,7 +167,7 @@ class NaverStockCrawlerClientTest {
         void detailExtra_traderFails() throws Exception {
             respond("/api/domestic/detail/005930/detail", DETAIL_JSON);
             respond("/api/domestic/detail/005930/sosok", "{\"sosok\": \"KOSPI\"}");
-            fail("/api/domestic/detail/005930/traderInfo");
+            fail("/api/stockSecurity/items/v2/domestic/005930/broker-trades");
 
             assertThat(json(client.getStockDetailExtra("005930")))
                     .contains("\"투자경고\"")
@@ -174,16 +178,22 @@ class NaverStockCrawlerClientTest {
     // ===================== 외국인·기관 매매 =====================
 
     @Test
-    @DisplayName("외국인·기관 매매: 날짜·등락률·부호 있는 순매수를 변환하고, 다음 페이지가 비면 hasNext=false")
+    @DisplayName("외국인·기관 매매: KRX 정규장 기준 날짜·등락률·부호 있는 순매수를 변환하고, hasNext 를 그대로 쓴다")
     void foreignTrades() throws Exception {
-        server.expect(requestTo(containsString("/trend?tradeType=KRX&startIdx=0")))
+        server.expect(requestTo(containsString(
+                        "/api/stockSecurity/investor-trend/v2/domestic/005930/paged?exchangeType=all&size=10&index=0")))
                 .andRespond(withSuccess("""
-                        [{"bizdate": "20260924", "closePrice": "71000", "prevChangePrice": "1000", "upDownGb": "상승",
-                          "tradeVolume": "1000", "organPureBuyQuant": "-1500", "individualPureBuyQuant": "2000",
-                          "foreignerPureBuyQuant": "-500", "frgnStock": "3000000", "frgnHoldRatio": "50.5"}]
+                        {"hasNext": false, "items": [
+                          {"localTradedAt": "2026-09-24", "foreignHoldingStockQuantity": "3000000",
+                           "foreignHoldingRatio": "50.5",
+                           "krx": {"foreignNetVolume": "-500", "organizationNetVolume": "-1500",
+                                   "individualNetVolume": "2000", "closingPrice": "71200", "priceMovement": "rising",
+                                   "changePrice": "1200", "changeRate": "1.71",
+                                   "regularMarketClosingPrice": "71000", "regularMarketPriceMovement": "rising",
+                                   "regularMarketChangePrice": "1000", "regularMarketChangeRate": "1.43",
+                                   "tradingVolume": "1000"},
+                           "nxt": {"foreignNetVolume": "999999"}}]}
                         """, MediaType.APPLICATION_JSON));
-        server.expect(requestTo(containsString("/trend?tradeType=KRX&startIdx=1")))
-                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
 
         String result = json(client.getForeignInstitutionTrades("005930", 1));
 

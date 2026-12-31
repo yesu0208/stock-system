@@ -58,9 +58,10 @@ public class NaverStockCrawlerClient {
         NaverStockDetailResponse d = fetchDetail(code);
         NaverConsensusResponse consensus = fetchConsensus(code);
 
-        String opinion = consensus != null ? consensus.opinion() : "";
-        String targetPrice = consensus != null ? formatComma(consensus.targetPrice()) : "";
-        String consensusDate = consensus != null ? formatBizDate(consensus.date()) : "";
+        // 컨센서스 응답: 의견은 1~5 점수(investmentOpinionMean), 목표가는 소수 문자열, 날짜는 yyyy-MM-dd
+        String opinion = consensus != null && consensus.investmentOpinionMean() != null ? consensus.investmentOpinionMean() : "";
+        String targetPrice = consensus != null ? formatDecimalComma(consensus.targetPriceMean()) : "";
+        String consensusDate = consensus != null ? formatIsoDate(consensus.createdDateKst()) : "";
 
         return new StockInfo(
                 formatComma(d.marketSum()),
@@ -98,62 +99,68 @@ public class NaverStockCrawlerClient {
 
     private static final int FOREIGN_TRADE_PAGE_SIZE = 10;
 
+    // 투자자별 매매동향 응답이 다음 페이지 여부(hasNext)를 함께 주므로 한 번만 조회
     public TradePageResponse getForeignInstitutionTrades(String code, int page) {
 
-        List<ForeignInstitutionTrade> current = fetchTradePage(code, page);
-        List<ForeignInstitutionTrade> next = fetchTradePage(code, page + 1);
+        NaverInvestorTrendPage response = fetchTradePage(code, page);
 
-        boolean hasNext = !next.isEmpty();
+        if (response == null || response.items() == null) {
+            return new TradePageResponse(new ArrayList<>(), false);
+        }
 
-        return new TradePageResponse(current, hasNext);
+        List<ForeignInstitutionTrade> result = new ArrayList<>();
+        for (NaverInvestorTrendItem item : response.items()) {
+            result.add(mapForeignTrend(item));
+        }
+
+        return new TradePageResponse(result, Boolean.TRUE.equals(response.hasNext()));
     }
 
-    private List<ForeignInstitutionTrade> fetchTradePage(String code, int page) {
+    // 네이버 증권 투자자별 매매동향 API (index 는 0부터)
+    private NaverInvestorTrendPage fetchTradePage(String code, int page) {
 
-        int startIdx = page - 1;
+        int index = page - 1;
 
-        List<NaverForeignTrendItem> items;
         try {
-            items = stockApiClient.get()
+            return stockApiClient.get()
                     .uri(uriBuilder -> uriBuilder
-                            .path("/api/domestic/detail/{code}/trend")
-                            .queryParam("tradeType", "KRX")
-                            .queryParam("startIdx", startIdx)
-                            .queryParam("pageSize", FOREIGN_TRADE_PAGE_SIZE)
+                            .path("/api/stockSecurity/investor-trend/v2/domestic/{code}/paged")
+                            .queryParam("exchangeType", "all")
+                            .queryParam("size", FOREIGN_TRADE_PAGE_SIZE)
+                            .queryParam("index", index)
                             .build(code))
                     .retrieve()
-                    .body(new ParameterizedTypeReference<List<NaverForeignTrendItem>>() {});
+                    .body(NaverInvestorTrendPage.class);
         } catch (RestClientException e) {
             log.error("Naver 외국인/기관 매매동향 API 호출 실패. code={}, page={}, reason={}",
                     code, page, e.getMessage());
             throw new IllegalStateException("네이버 외국인/기관 매매동향 크롤링 실패", e);
         }
-
-        if (items == null) {
-            return new ArrayList<>();
-        }
-
-        List<ForeignInstitutionTrade> result = new ArrayList<>();
-        for (NaverForeignTrendItem item : items) {
-            result.add(mapForeignTrend(item));
-        }
-
-        return result;
     }
 
-    private ForeignInstitutionTrade mapForeignTrend(NaverForeignTrendItem item) {
+    // KRX 정규장 값을 사용하고, 정규장 값이 없으면 전체 값으로 대체
+    private ForeignInstitutionTrade mapForeignTrend(NaverInvestorTrendItem item) {
 
-        String date = formatBizDate(item.bizdate());
-        String closePrice = formatComma(item.closePrice());
-        String diff = formatComma(String.valueOf(Math.abs(parseLongSafely(item.prevChangePrice()))));
-        String direction = mapUpDownGbText(item.upDownGb());
-        String rate = formatRate(item.closePrice(), item.prevChangePrice());
-        String volume = formatComma(item.tradeVolume());
-        String institutionNetBuy = formatSignedComma(item.organPureBuyQuant());
-        String individualNetBuy = formatSignedComma(item.individualPureBuyQuant());
-        String foreignNetBuy = formatSignedComma(item.foreignerPureBuyQuant());
-        String foreignHoldings = formatComma(item.frgnStock());
-        String foreignRate = formatPercent(item.frgnHoldRatio());
+        NaverInvestorTrendKrx krx = item.krx() != null
+                ? item.krx()
+                : new NaverInvestorTrendKrx(null, null, null, null, null, null, null, null, null, null, null, null);
+
+        String closeRaw = firstNonBlank(krx.regularMarketClosingPrice(), krx.closingPrice());
+        String changeRaw = firstNonBlank(krx.regularMarketChangePrice(), krx.changePrice());
+        String rateRaw = firstNonBlank(krx.regularMarketChangeRate(), krx.changeRate());
+        String movementRaw = firstNonBlank(krx.regularMarketPriceMovement(), krx.priceMovement());
+
+        String date = formatIsoDate(item.localTradedAt());
+        String closePrice = formatComma(closeRaw);
+        String diff = formatComma(String.valueOf(Math.abs(parseLongSafely(changeRaw))));
+        String direction = mapPriceMovement(movementRaw);
+        String rate = rateRaw == null ? "0.00%" : formatSignedRate(rateRaw);
+        String volume = formatComma(krx.tradingVolume());
+        String institutionNetBuy = formatSignedComma(krx.organizationNetVolume());
+        String individualNetBuy = formatSignedComma(krx.individualNetVolume());
+        String foreignNetBuy = formatSignedComma(krx.foreignNetVolume());
+        String foreignHoldings = formatComma(item.foreignHoldingStockQuantity());
+        String foreignRate = formatPercent(item.foreignHoldingRatio());
 
         return new ForeignInstitutionTrade(
                 date, closePrice, diff, direction, rate,
@@ -162,18 +169,23 @@ public class NaverStockCrawlerClient {
         );
     }
 
-    private String mapUpDownGbText(String upDownGb) {
-        if (upDownGb == null) {
+    // priceMovement(rising·falling 등) → 화면 방향 코드
+    private String mapPriceMovement(String movement) {
+        if (movement == null) {
             return "UNKNOWN";
         }
-        return switch (upDownGb) {
-            case "상한가" -> "UPPER_LIMIT";
-            case "상승" -> "UP";
-            case "보합" -> "STEADY";
-            case "하한가" -> "LOWER_LIMIT";
-            case "하락" -> "DOWN";
-            default -> "UNKNOWN";
-        };
+        String m = movement.toLowerCase();
+        if (m.contains("upper")) return "UPPER_LIMIT";
+        if (m.contains("lower")) return "LOWER_LIMIT";
+        if (m.startsWith("ris") || m.equals("up")) return "UP";
+        if (m.startsWith("fall") || m.equals("down")) return "DOWN";
+        if (m.contains("unchanged") || m.contains("steady") || m.contains("even") || m.contains("flat")) return "STEADY";
+        return "UNKNOWN";
+    }
+
+    // 앞의 값이 비어 있으면 뒤의 값 사용
+    private String firstNonBlank(String first, String second) {
+        return first != null && !first.isBlank() ? first : second;
     }
 
     private String formatBizDate(String bizdate) {
@@ -183,27 +195,21 @@ public class NaverStockCrawlerClient {
         return bizdate.substring(0, 4) + "." + bizdate.substring(4, 6) + "." + bizdate.substring(6, 8);
     }
 
-    private String formatRate(String closePriceRaw, String prevChangePriceRaw) {
+    // "2026-12-24" → "2026.12.24"
+    private String formatIsoDate(String isoDate) {
+        if (isoDate == null) {
+            return "";
+        }
+        return formatBizDate(isoDate.replace("-", ""));
+    }
 
+    // "460000.00000" → "460,000" (목표가는 소수 문자열로 옴)
+    private String formatDecimalComma(String rawDecimal) {
         try {
-            BigDecimal closePrice = new BigDecimal(closePriceRaw);
-            BigDecimal prevChangePrice = new BigDecimal(prevChangePriceRaw);
-            BigDecimal prevClosePrice = closePrice.subtract(prevChangePrice);
-
-            if (prevClosePrice.compareTo(BigDecimal.ZERO) == 0) {
-                return "0.00%";
-            }
-
-            BigDecimal rate = prevChangePrice
-                    .divide(prevClosePrice, 4, RoundingMode.HALF_UP)
-                    .multiply(BigDecimal.valueOf(100))
-                    .setScale(2, RoundingMode.HALF_UP);
-
-            String sign = rate.compareTo(BigDecimal.ZERO) > 0 ? "+" : "";
-            return sign + rate + "%";
+            long value = new BigDecimal(rawDecimal.trim()).setScale(0, RoundingMode.HALF_UP).longValueExact();
+            return String.format("%,d", Math.abs(value));
         } catch (Exception e) {
-            log.warn("등락률 계산 실패. closePrice={}, prevChangePrice={}", closePriceRaw, prevChangePriceRaw, e);
-            return "0.00%";
+            return rawDecimal == null ? "" : rawDecimal;
         }
     }
 
@@ -735,16 +741,23 @@ public class NaverStockCrawlerClient {
             String sameIndustryPer, String sameIndustryChangeRate
     ) {}
 
+    // 거래원 응답: ask = 매도, bid = 매수, net = 순매수
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record NaverTraderInfoResponse(
-            String sellQuant, String buyQuant, String quant,
-            List<NaverTraderItem> traderList
+    private record NaverBrokerTradesResponse(
+            String tradingDateKst,
+            NaverForeignEstimate foreignEstimate,
+            List<NaverBrokerItem> items
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record NaverTraderItem(
-            String traderNo, String nameKr, String display_name,
-            String sellQuant, String buyQuant, String quant
+    private record NaverForeignEstimate(
+            String askVolume, String bidVolume, String netVolume
+    ) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record NaverBrokerItem(
+            String brokerNo, String brokerName, String brokerDisplayName,
+            String askVolume, String bidVolume, String netVolume
     ) {}
 
     // 시장 구분(코스피·코스닥)은 거의 바뀌지 않음 → 하루 캐시 (상세 크롤이 5초마다 부르는 값)
@@ -792,12 +805,13 @@ public class NaverStockCrawlerClient {
         }
     }
 
-    private NaverTraderInfoResponse fetchTraderInfo(String code) {
+    // 네이버 증권 거래원 API
+    private NaverBrokerTradesResponse fetchTraderInfo(String code) {
         try {
             return stockApiClient.get()
-                    .uri("/api/domestic/detail/{code}/traderInfo", code)
+                    .uri("/api/stockSecurity/items/v2/domestic/{code}/broker-trades", code)
                     .retrieve()
-                    .body(NaverTraderInfoResponse.class);
+                    .body(NaverBrokerTradesResponse.class);
         } catch (RestClientException e) {
             log.warn("traderInfo 조회 실패. code={}", code);
             return null;
@@ -813,19 +827,37 @@ public class NaverStockCrawlerClient {
     ) {
     }
 
+    // 투자자별 매매동향 응답 (한 페이지)
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record NaverForeignTrendItem(
-            String itemCode,
-            String bizdate,
-            String organPureBuyQuant,
-            String individualPureBuyQuant,
-            String foreignerPureBuyQuant,
-            String frgnStock,
-            String frgnHoldRatio,
-            String closePrice,
-            String prevChangePrice,
-            String upDownGb,
-            String tradeVolume
+    private record NaverInvestorTrendPage(
+            Boolean hasNext,
+            List<NaverInvestorTrendItem> items
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record NaverInvestorTrendItem(
+            String localTradedAt,
+            String foreignHoldingStockQuantity,
+            String foreignHoldingRatio,
+            NaverInvestorTrendKrx krx
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record NaverInvestorTrendKrx(
+            String foreignNetVolume,
+            String organizationNetVolume,
+            String individualNetVolume,
+            String closingPrice,
+            String priceMovement,
+            String changePrice,
+            String changeRate,
+            String regularMarketClosingPrice,
+            String regularMarketPriceMovement,
+            String regularMarketChangePrice,
+            String regularMarketChangeRate,
+            String tradingVolume
     ) {
     }
 
@@ -833,7 +865,7 @@ public class NaverStockCrawlerClient {
 
         NaverStockDetailResponse d = fetchDetail(code);
         String market = fetchSosok(code);
-        NaverTraderInfoResponse trader = fetchTraderInfo(code);
+        NaverBrokerTradesResponse trader = fetchTraderInfo(code);
 
         String companySummary = String.join("\n",
                 Stream.of(d.comment1(), d.comment2(), d.comment3())
@@ -873,55 +905,64 @@ public class NaverStockCrawlerClient {
         return "관리종목";
     }
 
-    private List<BrokerTradeInfo> mapBrokerTrades(NaverTraderInfoResponse trader) {
-        if (trader == null || trader.traderList() == null) return new ArrayList<>();
+    // 매도(askVolume)·매수(bidVolume) 상위 5개 거래원
+    private List<BrokerTradeInfo> mapBrokerTrades(NaverBrokerTradesResponse trader) {
+        if (trader == null || trader.items() == null) return new ArrayList<>();
 
-        List<NaverTraderItem> sellTop = trader.traderList().stream()
-                .sorted((a, b) -> Long.compare(parseLongSafely(b.sellQuant()), parseLongSafely(a.sellQuant())))
+        List<NaverBrokerItem> sellTop = trader.items().stream()
+                .sorted((a, b) -> Long.compare(parseLongSafely(b.askVolume()), parseLongSafely(a.askVolume())))
                 .limit(5).toList();
 
-        List<NaverTraderItem> buyTop = trader.traderList().stream()
-                .sorted((a, b) -> Long.compare(parseLongSafely(b.buyQuant()), parseLongSafely(a.buyQuant())))
+        List<NaverBrokerItem> buyTop = trader.items().stream()
+                .sorted((a, b) -> Long.compare(parseLongSafely(b.bidVolume()), parseLongSafely(a.bidVolume())))
                 .limit(5).toList();
 
         List<BrokerTradeInfo> result = new ArrayList<>();
         for (int i = 0; i < sellTop.size(); i++) {
-            NaverTraderItem s = sellTop.get(i);
-            NaverTraderItem b = buyTop.get(i);
+            NaverBrokerItem s = sellTop.get(i);
+            NaverBrokerItem b = buyTop.get(i);
 
             result.add(new BrokerTradeInfo(
-                    s.display_name(),
-                    formatComma(s.sellQuant()),
-                    b.display_name(),
-                    formatComma(b.buyQuant())
+                    s.brokerDisplayName(),
+                    formatComma(s.askVolume()),
+                    b.brokerDisplayName(),
+                    formatComma(b.bidVolume())
             ));
         }
         return result;
     }
 
-    private ForeignBrokerSummary mapForeignBrokerSummary(NaverTraderInfoResponse trader) {
+    // 외국계 합계는 네이버의 추정치(foreignEstimate)
+    private ForeignBrokerSummary mapForeignBrokerSummary(NaverBrokerTradesResponse trader) {
         if (trader == null) return null;
+
+        NaverForeignEstimate estimate = trader.foreignEstimate() != null
+                ? trader.foreignEstimate()
+                : new NaverForeignEstimate(null, null, null);
 
         return new ForeignBrokerSummary(
                 "외국계 합계",
-                formatComma(trader.sellQuant()),
-                formatSignedComma(trader.quant()),
-                formatComma(trader.buyQuant())
+                formatComma(estimate.askVolume()),
+                formatSignedComma(estimate.netVolume()),
+                formatComma(estimate.bidVolume())
         );
     }
 
+    // 컨센서스 응답
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record NaverConsensusResponse(
             String itemCode,
-            String date,
-            String opinion,
-            String targetPrice
+            String createdDateKst,
+            String investmentOpinionMean,
+            String investmentOpinion,
+            String targetPriceMean
     ) {}
 
+    // 네이버 증권 컨센서스 API
     private NaverConsensusResponse fetchConsensus(String code) {
         try {
             return stockApiClient.get()
-                    .uri("/api/domestic/detail/{code}/consensus", code)
+                    .uri("/api/stockSecurity/items/v2/domestic/{code}/consensus", code)
                     .retrieve()
                     .body(NaverConsensusResponse.class);
         } catch (RestClientException e) {

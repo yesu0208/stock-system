@@ -34,14 +34,6 @@ class NaverStockCrawlerFormatTest {
         assertThat((String) call("mapDirection", code)).isEqualTo(expected);
     }
 
-    @ParameterizedTest(name = "\"{0}\" → {1}")
-    @CsvSource(value = {"상한가, UPPER_LIMIT", "상승, UP", "보합, STEADY", "하한가, LOWER_LIMIT", "하락, DOWN",
-            "기타, UNKNOWN", "NULL, UNKNOWN"}, nullValues = "NULL")
-    @DisplayName("한글 등락 문구를 방향으로 바꾸고, 모르는 문구·null은 UNKNOWN")
-    void mapUpDownGbText(String text, String expected) {
-        assertThat((String) call("mapUpDownGbText", text)).isEqualTo(expected);
-    }
-
     @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
     @CsvSource(value = {"00, ''", "01, 투자주의", "02, 투자경고", "03, 투자위험", "99, ''", "NULL, ''"},
             nullValues = "NULL")
@@ -95,12 +87,26 @@ class NaverStockCrawlerFormatTest {
         assertThat((String) call("formatSignedRate", raw)).isEqualTo(expected);
     }
 
-    @ParameterizedTest(name = "종가 {0}, 대비 {1} → {2}")
-    @CsvSource(value = {"71000, 1000, +1.43%", "69000, -1000, -1.43%", "1000, 1000, 0.00%",
-            "abc, 1000, 0.00%", "NULL, 1000, 0.00%"}, nullValues = "NULL")
-    @DisplayName("formatRate: 대비 ÷ 전일 종가, 전일 종가가 0이거나 숫자가 아니면 0.00%")
-    void formatRate(String close, String change, String expected) {
-        assertThat((String) call("formatRate", close, change)).isEqualTo(expected);
+    @ParameterizedTest(name = "\"{0}\" → {1}")
+    @CsvSource(value = {"rising, UP", "falling, DOWN", "upperLimit, UPPER_LIMIT", "lowerLimit, LOWER_LIMIT",
+            "unchanged, STEADY", "weird, UNKNOWN", "NULL, UNKNOWN"}, nullValues = "NULL")
+    @DisplayName("mapPriceMovement: priceMovement → 화면 방향 코드")
+    void mapPriceMovement(String movement, String expected) {
+        assertThat((String) call("mapPriceMovement", movement)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
+    @CsvSource(value = {"460000.00000, '460,000'", "1234.5, '1,235'", "abc, abc", "NULL, ''"}, nullValues = "NULL")
+    @DisplayName("formatDecimalComma: 소수 문자열 목표가를 정수 천 단위 쉼표로, 숫자가 아니면 원문")
+    void formatDecimalComma(String raw, String expected) {
+        assertThat((String) call("formatDecimalComma", raw)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "\"{0}\" → \"{1}\"")
+    @CsvSource(value = {"2026-12-24, 2026.12.24", "NULL, ''"}, nullValues = "NULL")
+    @DisplayName("formatIsoDate: yyyy-MM-dd → yyyy.MM.dd")
+    void formatIsoDate(String raw, String expected) {
+        assertThat((String) call("formatIsoDate", raw)).isEqualTo(expected);
     }
 
     // ===================== 날짜 =====================
