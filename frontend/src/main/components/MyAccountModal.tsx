@@ -8,6 +8,8 @@ import { stockNameMap } from "../data/stocks";
 import "./MyAccountModal.css";
 import Spinner from "../../components/Spinner";
 import { calculateBreakevenAmount, calculateSellCost } from "../../utils/fee";
+import { resetMyAccount } from "../../api/accountReset";
+import { useMsg } from "../context/MsgContext";
 
 interface Props {
     open: boolean;
@@ -61,6 +63,31 @@ const LEVERAGE_BADGE_CLASS: Record<string, string> = {
 export default function MyAccountModal({ open, onClose }: Props) {
     const [tab, setTab] = useState<Tab>("account");
     const { account } = useAccount();
+
+    // 계좌 초기화 (정지된 계좌를 되살리는 방법)
+    const { success, error } = useMsg();
+    const [resetting, setResetting] = useState(false);
+
+    async function handleReset() {
+        const ok = window.confirm(
+            "계좌를 초기화할까요?\n\n" +
+            "· 현금이 초기 자금으로 돌아갑니다\n" +
+            "· 보유 종목과 레버리지 포지션(대출 포함)이 모두 삭제됩니다\n" +
+            "· 등급은 처음 상태(UNRANKED)로 돌아갑니다\n\n" +
+            "장이 모두 끝난 뒤(20:00 이후)·미체결 주문이 없을 때만 할 수 있고, 되돌릴 수 없습니다."
+        );
+        if (!ok) return;
+        setResetting(true);
+        try {
+            await resetMyAccount();
+            success("계좌를 초기화했습니다.");
+        } catch (e: unknown) {
+            const message = (e as { response?: { data?: { message?: string } } }).response?.data?.message;
+            error(message ?? "계좌 초기화에 실패했습니다.");
+        } finally {
+            setResetting(false);
+        }
+    }
 
     // 수익률 탭
     const [profitItems, setProfitItems] = useState<DailyReturnHistoryItem[]>([]);
@@ -243,6 +270,21 @@ export default function MyAccountModal({ open, onClose }: Props) {
                                         <span className="mam-cell__value">{fmt(account.leverageNetValue ?? 0)} 원</span>
                                     </div>
                                 </div>
+                            </div>
+
+                            {/* 계좌 초기화 */}
+                            <div className="mam-reset">
+                                <span className="mam-reset__hint">
+                                    장 마감 뒤(20:00 이후)·미체결 주문이 없을 때 초기 자금으로 다시 시작할 수 있습니다.
+                                </span>
+                                <button
+                                    type="button"
+                                    className="mam-reset__btn"
+                                    onClick={handleReset}
+                                    disabled={resetting}
+                                >
+                                    {resetting ? "초기화 중…" : "계좌 초기화"}
+                                </button>
                             </div>
                         </>
                     ) : (
