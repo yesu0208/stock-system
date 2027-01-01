@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.otoco.service;
 
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.stockserver.order.entity.OrderEntity;
 import arile.toy.stocksystem.stockserver.order.event.StockServerOrderRequestEvent;
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
@@ -53,15 +54,20 @@ public class OtocoEntryTransactionalService {
         entity.changeStatus(OtocoStatus.ENTRY_ORDER_PLACED);
         otocoRepository.save(entity);
 
-        // 주문 등록 완료: 이후 부가 작업이 실패해 롤백되면 큐에 들어간 주문과 DB가 어긋나므로 로그만 남김
-        try {
-            stockServerOtocoResponseRepository.update(entity.getUsername(), entity.getOtocoId(),
-                    StockServerOtocoResponseMessage.fromEntity(entity));
-        } catch (Exception e) {
-            log.warn("Otoco response update failed after entry trigger. otocoId={}", entity.getOtocoId(), e);
-        }
-
-        otocoResponseEventPublisher.publishEntryTriggered(OtocoDto.fromEntity(entity));
+        // 응답 캐시·알림은 커밋된 뒤에만 (롤백되면 WAITING_ENTRY 로 남으므로 '진입 발동'을 알리면 안 됨)
+        // 캐시 갱신 실패는 이미 커밋된 주문과 어긋나게 롤백시키지 않도록 로그만 남김
+        String username = entity.getUsername();
+        Long otocoId = entity.getOtocoId();
+        StockServerOtocoResponseMessage response = StockServerOtocoResponseMessage.fromEntity(entity);
+        OtocoDto triggered = OtocoDto.fromEntity(entity);
+        AfterCommit.run("otoco entry triggered " + otocoId, () -> {
+            try {
+                stockServerOtocoResponseRepository.update(username, otocoId, response);
+            } catch (Exception e) {
+                log.warn("Otoco response update failed after entry trigger. otocoId={}", otocoId, e);
+            }
+            otocoResponseEventPublisher.publishEntryTriggered(triggered);
+        });
     }
 
     private void compensateFailedEntry(OtocoEntity entity) {
@@ -77,11 +83,17 @@ public class OtocoEntryTransactionalService {
         accountCommandRecorder.recordRefundCash("otoco:" + entity.getOtocoId() + ":entry-refund",
                 entity.getUsername(), refundAmount, entity.getOrderTime());
 
-        try {
-            stockServerOtocoResponseRepository.delete(entity.getUsername(), entity.getOtocoId());
-        } catch (Exception e) {
-            log.warn("Otoco response delete failed after entry compensation. otocoId={}", entity.getOtocoId(), e);
-        }
-        otocoResponseEventPublisher.publishEntryFailed(OtocoDto.fromEntity(entity), OtocoResultCode.ENTRY_FAILED);
+        // 응답 캐시 삭제·실패 알림은 CANCELED·환불 기록이 커밋된 뒤에만
+        String username = entity.getUsername();
+        Long otocoId = entity.getOtocoId();
+        OtocoDto failed = OtocoDto.fromEntity(entity);
+        AfterCommit.run("otoco entry failed " + otocoId, () -> {
+            try {
+                stockServerOtocoResponseRepository.delete(username, otocoId);
+            } catch (Exception e) {
+                log.warn("Otoco response delete failed after entry compensation. otocoId={}", otocoId, e);
+            }
+            otocoResponseEventPublisher.publishEntryFailed(failed, OtocoResultCode.ENTRY_FAILED);
+        });
     }
 }

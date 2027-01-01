@@ -22,6 +22,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,6 +88,26 @@ class AlertCancelServiceTest {
         inOrder.verify(alertQueueRegistry).alertCancel(1L, "005930");
         inOrder.verify(stockServerAlertResponseRepository).delete("user", 1L);
         inOrder.verify(alertCancelResponseEventPublisher).publish(argThat(e -> e.success() && e.errorCode() == null));
+    }
+
+    @DisplayName("트랜잭션 안에서는 응답 삭제·성공 알림을 커밋된 뒤에만 한다")
+    @Test
+    void givenTransaction_whenCanceling_thenNotifiesOnlyAfterCommit() {
+        givenActive();
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            sut.registerAlertCancel(request);
+
+            then(stockServerAlertResponseRepository).shouldHaveNoInteractions();
+            then(alertCancelResponseEventPublisher).shouldHaveNoInteractions();
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+            then(stockServerAlertResponseRepository).should().delete("user", 1L);
+            then(alertCancelResponseEventPublisher).should().publish(argThat(e -> e.success() && e.errorCode() == null));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @DisplayName("이력 저장이 실패하면 큐에서 빼지 않고 에러 발행 후 예외를 다시 던진다 (롤백 후 재시도)")

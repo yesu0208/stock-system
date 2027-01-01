@@ -22,6 +22,8 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -75,6 +77,27 @@ class OtocoEntryTransactionalServiceTest {
         then(stockServerOtocoResponseRepository).should().update(eq("user"), eq(1L), any());
         then(otocoResponseEventPublisher).should().publishEntryTriggered(any());
         then(accountCommandRecorder).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("트랜잭션 안에서는 응답 갱신·발동 알림을 커밋된 뒤에만 한다")
+    @Test
+    void givenTransaction_whenTriggering_thenNotifiesOnlyAfterCommit() {
+        givenEntity(OtocoStatus.WAITING_ENTRY);
+        givenOrderRegistered();
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            sut.triggerEntryAndRegisterOrder(OtocoFixtures.dto(OtocoStatus.WAITING_ENTRY));
+
+            then(stockServerOtocoResponseRepository).shouldHaveNoInteractions();
+            then(otocoResponseEventPublisher).shouldHaveNoInteractions();
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+            then(stockServerOtocoResponseRepository).should().update(eq("user"), eq(1L), any());
+            then(otocoResponseEventPublisher).should().publishEntryTriggered(any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @DisplayName("주문 등록 후 응답 갱신이 실패해도 예외 없이 발행한다")

@@ -11,6 +11,7 @@ import arile.toy.stocksystem.stockserver.alertcancel.event.AlertCancelRequestEve
 import arile.toy.stocksystem.stockserver.alertcancel.event.AlertCancelResponseEvent;
 import arile.toy.stocksystem.stockserver.alertcancel.event.publisher.AlertCancelResponseEventPublisher;
 import arile.toy.stocksystem.stockserver.alertcancel.repository.AlertCancelRepository;
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -56,7 +57,8 @@ public class AlertCancelService {
 
                 try {
                     cancelInternal(alertEntity);
-                    publishSuccess(alertEntity);
+                    // 응답 캐시 삭제·성공 알림은 취소가 커밋된 뒤에만 (다른 취소 서비스와 같음)
+                    AfterCommit.run("alert cancel " + alertEntity.getAlertId(), () -> publishSuccess(alertEntity));
 
                 } catch (Exception e) {
 
@@ -90,7 +92,7 @@ public class AlertCancelService {
 
         AlertCancelResponseEvent event = AlertCancelResponseEvent.of(alertEntity, true, null);
 
-        // 취소는 이미 완료됨: 응답 캐시 삭제 실패로 롤백되면 큐에서 빠진 ACTIVE 알림이 남으므로 로그만 남김
+        // 취소는 이미 커밋됨: 응답 캐시 삭제 실패는 로그만 남김
         try {
             stockServerAlertResponseRepository.delete(event.username(), event.alertId());
         } catch (Exception e) {
