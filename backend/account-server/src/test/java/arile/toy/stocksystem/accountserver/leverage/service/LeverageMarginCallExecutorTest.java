@@ -9,6 +9,7 @@ import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionR
 import arile.toy.stocksystem.accountserver.leverage.service.LeverageMarginCallExecutor.MarginCallOutcome;
 import arile.toy.stocksystem.accountserver.stockprice.dto.StockSummaryTickMessage;
 import arile.toy.stocksystem.accountserver.stockprice.repository.StockSummaryRedisRepository;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -44,6 +45,7 @@ class LeverageMarginCallExecutorTest {
     @Mock private LeveragePositionRedisSyncer redisSyncer;
     @Mock private AccountMarginStatusSyncer accountMarginStatusSyncer;
     @Mock private MarginCallEventPublisher marginCallEventPublisher;
+    @Mock private AccountUpdateEventPublisher accountUpdateEventPublisher;
 
     private LeverageMarginCallExecutor executor;
 
@@ -51,7 +53,7 @@ class LeverageMarginCallExecutorTest {
     void setUp() {
         executor = new LeverageMarginCallExecutor(
                 leveragePositionRepository, stockSummaryRedisRepository, new MarginRatioCalculator(),
-                redisSyncer, accountMarginStatusSyncer, marginCallEventPublisher);
+                redisSyncer, accountMarginStatusSyncer, marginCallEventPublisher, accountUpdateEventPublisher);
     }
 
     /** X2, 10주, 매입 700,000 → 대출 350,000 / 담보비율 140% 경계 주가 = 49,000 */
@@ -76,6 +78,7 @@ class LeverageMarginCallExecutorTest {
         verify(leveragePositionRepository).save(position);
         verify(redisSyncer).sync(position);
         verify(accountMarginStatusSyncer).resync(USERNAME);
+        verify(accountUpdateEventPublisher).publish(USERNAME);
     }
 
     private void verifyEvent(MarginStatus status, double ratio) {
@@ -85,7 +88,7 @@ class LeverageMarginCallExecutorTest {
 
     private void verifyNotTransitioned() {
         verify(leveragePositionRepository, never()).save(any());
-        verifyNoInteractions(redisSyncer, accountMarginStatusSyncer, marginCallEventPublisher);
+        verifyNoInteractions(redisSyncer, accountMarginStatusSyncer, marginCallEventPublisher, accountUpdateEventPublisher);
     }
 
     // ===================== 평가 제외 =====================

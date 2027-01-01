@@ -18,6 +18,7 @@ import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRed
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
 import arile.toy.stocksystem.accountserver.ledger.service.CashLedgerRecorder;
 import arile.toy.stocksystem.accountserver.ledger.repository.CashLedgerRepository;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,6 +61,7 @@ class LeverageLiquidationExecutorTest {
     @Mock private LeveragePositionRedisSyncer redisSyncer;
     @Mock private AccountMarginStatusSyncer accountMarginStatusSyncer;
     @Mock private LiquidationEventPublisher liquidationEventPublisher;
+    @Mock private AccountUpdateEventPublisher accountUpdateEventPublisher;
     @Mock private AccountBalanceCommand accountBalanceCommand;
     // 청산 매도 수수료·세금 — 기본(스텁 없음)은 0 → 다른 시나리오의 금액은 그대로
     @Mock private TradeCostCalculator tradeCostCalculator;
@@ -115,6 +117,7 @@ class LeverageLiquidationExecutorTest {
         verify(accountBalanceCommand).creditAvailableCash(USERNAME, netAfterRepay, LIQUIDATION_KEY);
         verify(liquidationEventPublisher).publish(
                 LiquidationExecutedEvent.of(USERNAME, STOCK_CODE, RATIO, 10, settlementPrice, shortfall));
+        verify(accountUpdateEventPublisher).publish(USERNAME);
     }
 
     // ===================== 청산 성공 =====================
@@ -279,6 +282,6 @@ class LeverageLiquidationExecutorTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Redis liquidation credit failed");
 
-        verifyNoInteractions(liquidationEventPublisher);
+        verifyNoInteractions(liquidationEventPublisher, accountUpdateEventPublisher);
     }
 }
