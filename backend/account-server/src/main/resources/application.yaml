@@ -5,7 +5,11 @@ debug: false
 
 server:
   port: 8082
-  forward-headers-strategy: native   # 프록시 뒤 실제 IP (내부망 프록시만 신뢰)
+  # 프록시 뒤 실제 IP (내부망 프록시만 신뢰)
+  request:
+    header:
+      forwarded:
+        strategy: web-server
 
 logging:
   level:
