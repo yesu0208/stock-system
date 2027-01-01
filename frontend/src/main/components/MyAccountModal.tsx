@@ -3,6 +3,8 @@ import ModalV2 from "../../components/ModalV2";
 import { useAccount } from "../context/AccountContext";
 import { getDailyReturnHistory } from "../../api/dailyReturn";
 import type { DailyReturnHistoryItem } from "../../types/dailyReturn";
+import { getLiquidationHistory } from "../../api/liquidation";
+import type { LiquidationHistoryItem } from "../../types/liquidation";
 import type { MarginStatus, AccountStatus } from "../../types/account";
 import { stockNameMap } from "../data/stocks";
 import "./MyAccountModal.css";
@@ -16,11 +18,13 @@ interface Props {
     onClose: () => void;
 }
 
-type Tab = "account" | "holdings" | "leverage" | "profit";
+type Tab = "account" | "holdings" | "leverage" | "profit" | "liquidation";
 
 const fmt = (n: number) => n.toLocaleString("ko-KR");
 const fmtSigned = (n: number) => (n > 0 ? `+${fmt(n)}` : `${fmt(n)}`);
 const fmtRate = (n: number) => (n > 0 ? `+${n.toFixed(2)}%` : `${n.toFixed(2)}%`);
+// 청산 시각(UTC ISO) → 한국 시각 "2026-12-30 20:10"
+const fmtKstDateTime = (iso: string) => new Date(iso).toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16);
 
 const MARGIN_STATUS_LABEL: Record<MarginStatus, string> = {
     NORMAL: "정상",
@@ -114,19 +118,69 @@ export default function MyAccountModal({ open, onClose }: Props) {
             });
     };
 
+    // 청산 내역 탭 (탭을 열 때마다 처음부터 다시 읽어 최근 반대매매가 바로 보이게 함)
+    const [liquidationItems, setLiquidationItems] = useState<LiquidationHistoryItem[]>([]);
+    const [liquidationHasNext, setLiquidationHasNext] = useState(true);
+    const [liquidationLoading, setLiquidationLoading] = useState(false);
+    const liquidationPageRef = useRef(0);
+    const liquidationLoadingRef = useRef(false);
+    const liquidationScrollRef = useRef<HTMLDivElement>(null);
+
+    const fetchLiquidationPage = (page: number) => {
+        if (liquidationLoadingRef.current) return;
+        liquidationLoadingRef.current = true;
+        setLiquidationLoading(true);
+        getLiquidationHistory(page, 20)
+            .then((data) => {
+                setLiquidationItems((prev) => (page === 0 ? data.items : [...prev, ...data.items]));
+                setLiquidationHasNext(data.hasNext);
+                liquidationPageRef.current = page;
+            })
+            .catch(console.error)
+            .finally(() => {
+                liquidationLoadingRef.current = false;
+                setLiquidationLoading(false);
+            });
+    };
+
     useEffect(() => {
         if (!open) return;
         setTab("account");
         setProfitItems([]);
         setProfitHasNext(true);
         profitPageRef.current = 0;
+        setLiquidationItems([]);
+        setLiquidationHasNext(true);
+        liquidationPageRef.current = 0;
     }, [open]);
 
     useEffect(() => {
         if (tab === "profit" && profitItems.length === 0) {
             fetchProfitPage(0);
         }
+        if (tab === "liquidation") {
+            fetchLiquidationPage(0);
+        }
     }, [tab]);
+
+    useEffect(() => {
+        if (tab !== "liquidation") return;
+        const el = liquidationScrollRef.current;
+        if (!el) return;
+
+        const handleScroll = () => {
+            if (
+                el.scrollHeight - el.scrollTop - el.clientHeight < 80 &&
+                liquidationHasNext &&
+                !liquidationLoadingRef.current
+            ) {
+                fetchLiquidationPage(liquidationPageRef.current + 1);
+            }
+        };
+
+        el.addEventListener("scroll", handleScroll);
+        return () => el.removeEventListener("scroll", handleScroll);
+    }, [tab, liquidationHasNext]);
 
     useEffect(() => {
         if (tab !== "profit") return;
@@ -158,6 +212,7 @@ export default function MyAccountModal({ open, onClose }: Props) {
                 <button className={`mam-tab ${tab === "holdings" ? "mam-tab--active" : ""}`} onClick={() => setTab("holdings")}>보유주식</button>
                 <button className={`mam-tab ${tab === "leverage" ? "mam-tab--active" : ""}`} onClick={() => setTab("leverage")}>레버리지</button>
                 <button className={`mam-tab ${tab === "profit" ? "mam-tab--active" : ""}`} onClick={() => setTab("profit")}>수익률</button>
+                <button className={`mam-tab ${tab === "liquidation" ? "mam-tab--active" : ""}`} onClick={() => setTab("liquidation")}>청산 내역</button>
             </div>
 
             {/* ════ 계좌 탭 ════ */}
@@ -575,6 +630,47 @@ export default function MyAccountModal({ open, onClose }: Props) {
                     )}
                     {!profitLoading && profitItems.length === 0 && (
                         <div className="mam-empty">수익 기록이 없습니다</div>
+                    )}
+                </div>
+            )}
+
+            {/* ════ 청산 내역 탭 ════ */}
+            {tab === "liquidation" && (
+                <div className="mam-profit mam-tab-content" ref={liquidationScrollRef} key="liquidation">
+                    {liquidationItems.length > 0 && (
+                        <div className="mam-profit-header">
+                            <span>일시</span>
+                            <span>종목</span>
+                            <span>수량</span>
+                            <span>청산가</span>
+                            <span>상환 대출</span>
+                            <span>부족액</span>
+                        </div>
+                    )}
+                    {liquidationItems.map((l) => (
+                        <div key={l.liquidationId} className="mam-profit-row">
+                            <span>{fmtKstDateTime(l.liquidatedAt)}</span>
+                            <span>
+                                {stockNameMap[l.stockCode] ?? l.stockCode}{" "}
+                                <span className={`mam-leverage-badge ${LEVERAGE_BADGE_CLASS[l.leverageRatio] ?? "mam-leverage-badge--levother"}`}>
+                                    {LEVERAGE_LABEL[l.leverageRatio] ?? l.leverageRatio}
+                                </span>
+                            </span>
+                            <span>{fmt(l.liquidatedQuantity)}주</span>
+                            <span>{fmt(l.settlementPrice)}</span>
+                            <span>{fmt(l.repaidLoanAmount)}</span>
+                            <span className={l.shortfall > 0 ? "negative" : "zero"}>
+                                {l.shortfall > 0 ? `-${fmt(l.shortfall)}` : "0"}
+                            </span>
+                        </div>
+                    ))}
+
+                    {liquidationLoading && <div className="mam-loading"><Spinner /></div>}
+                    {!liquidationLoading && !liquidationHasNext && liquidationItems.length > 0 && (
+                        <div className="mam-end-of-list">마지막 데이터입니다</div>
+                    )}
+                    {!liquidationLoading && liquidationItems.length === 0 && (
+                        <div className="mam-empty">반대매매(강제 청산) 내역이 없습니다</div>
                     )}
                 </div>
             )}
