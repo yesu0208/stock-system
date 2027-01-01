@@ -1,10 +1,12 @@
 package arile.toy.stocksystem.accountserver.leverage.service;
 
+import arile.toy.stocksystem.accountserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntity;
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
 import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
@@ -32,6 +34,7 @@ public class LeverageInterestChargeExecutor {
     private final UserAccountRedisRepository userAccountRedisRepository;
     private final AccountBalanceCommand accountBalanceCommand;
     private final CashLedgerRecorder cashLedgerRecorder;
+    private final AccountUpdateEventPublisher accountUpdateEventPublisher;
 
     @Transactional
     public void chargeInterestForOnePosition(String username, String stockCode, Long positionId,
@@ -72,6 +75,10 @@ public class LeverageInterestChargeExecutor {
 
         position.markInterestChargedThrough(chargedThrough);
         leveragePositionRepository.save(position);
+
+        // 커밋된 뒤 바뀐 잔고를 화면에 다시 보내게 함
+        AfterCommit.run("interest account update username=" + username,
+                () -> accountUpdateEventPublisher.publish(username));
 
         log.info("[LeverageInterest] charged. username={}, stockCode={}, positionId={}, interestAmount={}, balanceAfter={}",
                 username, stockCode, positionId, interestAmount, account.getBalance());

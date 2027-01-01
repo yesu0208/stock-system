@@ -5,6 +5,7 @@ import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntit
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
@@ -45,6 +46,7 @@ class LeverageInterestChargeExecutorTest {
     @Mock private UserAccountRepository userAccountRepository;
     @Mock private UserAccountRedisRepository userAccountRedisRepository;
     @Mock private AccountBalanceCommand accountBalanceCommand;
+    @Mock private AccountUpdateEventPublisher accountUpdateEventPublisher;
 
     @InjectMocks
     private LeverageInterestChargeExecutor executor;
@@ -96,6 +98,7 @@ class LeverageInterestChargeExecutorTest {
 
         assertThat(position.getLastInterestChargedDate()).isEqualTo(TODAY);
         verify(leveragePositionRepository).save(position);
+        verify(accountUpdateEventPublisher).publish(USERNAME);
     }
 
     @Test
@@ -182,5 +185,6 @@ class LeverageInterestChargeExecutorTest {
 
         assertThat(position.getLastInterestChargedDate()).isEqualTo(LAST_CHARGED);
         verify(leveragePositionRepository, never()).save(any());
+        verifyNoInteractions(accountUpdateEventPublisher);
     }
 }
