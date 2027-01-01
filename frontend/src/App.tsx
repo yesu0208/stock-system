@@ -20,6 +20,7 @@ import {OrderPriceProvider} from "./main/context/OrderPriceContext.tsx";
 import { PendingOrderProvider } from './main/context/PendingOrderContext'
 import { MarketPhaseProvider } from './main/context/MarketPhaseContext'
 import MarketEventsListener from './main/components/MarketEventsListener'
+import LeverageEventsListener from './main/components/LeverageEventsListener'
 
 /**
  * RealtimeProvider / MarketDataProvider를 isLoggedIn 분기
@@ -50,6 +51,7 @@ export default function App() {
                         ) : (
                             <UserProvider>
                                 <MarketEventsListener />
+                                <LeverageEventsListener />
                                 <StockProvider>
                                     <StockRealtimeProvider>
                                         <OrderPriceProvider>
