@@ -11,7 +11,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 /**
  * 관리자 API 접근 기록: 누가·언제·어디서(IP)·무엇을(메서드·경로)·결과(상태 코드·소요 시간)
  * 전용 로거 이름(ADMIN_AUDIT)으로 남겨 로그 수집기에서 따로 걸러 볼 수 있게 함
- * 실제 IP 는 nginx 가 넘긴 X-Forwarded-For 기준 (server.forward-headers-strategy: native)
+ * 실제 IP 는 nginx 가 넘긴 X-Forwarded-For 기준 (server.request.header.forwarded.strategy: web-server)
  */
 @Slf4j(topic = "ADMIN_AUDIT")
 @Component
