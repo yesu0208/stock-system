@@ -4,16 +4,15 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-public record ChangePasswordRequest(
-        @NotEmpty @Size(max = 20) String currentPassword,   // 현재 비밀번호는 로그인과 같은 상한(20자)
+import static arile.toy.stocksystem.bffserver.user.dto.UserInputRules.*;
 
-        // 화면(utils/passwordRule.ts)과 같은 규칙: 8~20자, 영어 소문자·숫자·특수문자(!@#$%^&*)만, 세 가지 모두 포함
+public record ChangePasswordRequest(
+        @NotEmpty @Size(max = PASSWORD_MAX_LENGTH) String currentPassword,   // 현재 비밀번호는 로그인과 같은 상한
+
+        // 규칙은 UserInputRules (화면 utils/passwordRule.ts 와 같음)
         @NotEmpty
-        @Size(min = 8, max = 20, message = "비밀번호는 8~20자여야 합니다")
-        @Pattern(
-                regexp = "^(?=.*[a-z])(?=.*[0-9])(?=.*[!@#$%^&*])[a-z0-9!@#$%^&*]+$",
-                message = "비밀번호는 영어 소문자, 숫자, 특수문자(!@#$%^&*)만 쓰고 세 가지를 모두 포함해야 합니다"
-        )
+        @Size(min = PASSWORD_MIN_LENGTH, max = PASSWORD_MAX_LENGTH, message = PASSWORD_LENGTH_MESSAGE)
+        @Pattern(regexp = PASSWORD_PATTERN, message = PASSWORD_MESSAGE)
         String newPassword
 ) {
 }
