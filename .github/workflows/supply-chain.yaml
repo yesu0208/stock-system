@@ -1,0 +1,164 @@
+name: Supply Chain Security
+
+# Trivy 로 라이브러리·배포 이미지·인프라 설정을 검사하고, 배포 이미지의 SBOM(구성 요소 목록)을 만든다
+# - 설정 검사(IaC): Terraform·Dockerfile 의 잘못된 설정. PR 에서도 돌고 결과만 올린다
+# - 파일 검사: 저장소의 라이브러리 목록(package-lock.json 등). 고칠 수 있는 CRITICAL 이면 실패
+# - 이미지 검사: 서버 3개 이미지의 OS 패키지·Java 라이브러리. 고칠 수 있는 CRITICAL 이면 실패
+# 파일·이미지 검사는 시간이 걸려 main 에 들어갈 때와 매주 월요일 03:00(KST)에만 돈다
+# Trivy 는 액션 대신 릴리스 파일을 받아 체크섬을 확인한 뒤 쓴다
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'infrastructure/**'
+      - 'backend/Dockerfile.module'
+      - '.github/workflows/supply-chain.yaml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 18 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: '0.77.0'
+  TRIVY_SHA256: 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6'
+
+jobs:
+  trivy-config:
+    name: 인프라 설정 검사 (Trivy IaC)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Trivy 설치 (체크섬 확인)
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+
+      - name: 설정 검사
+        run: |
+          trivy config --quiet --severity HIGH,CRITICAL --exit-code 0 \
+            --format sarif --output trivy-config.sarif .
+
+      - name: 결과를 Security 탭에 올림
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  trivy-fs:
+    name: 라이브러리 검사 (Trivy)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Trivy 설치 (체크섬 확인)
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+
+      - name: 검사 결과 만들기
+        run: |
+          trivy fs --quiet --scanners vuln --severity HIGH,CRITICAL --exit-code 0 \
+            --format sarif --output trivy-fs.sarif .
+
+      - name: 결과를 Security 탭에 올림
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: 고칠 수 있는 CRITICAL 확인
+        run: trivy fs --quiet --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 .
+
+  trivy-image:
+    name: 이미지 검사·SBOM (${{ matrix.module }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [bff-server, stock-server, account-server]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      # 배포와 같은 Dockerfile 로 만들되 레지스트리에 올리지 않고 이 작업 안에서만 쓴다
+      - name: 이미지 빌드
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: backend
+          file: backend/Dockerfile.module
+          build-args: MODULE=${{ matrix.module }}
+          push: false
+          load: true
+          tags: stock-system/${{ matrix.module }}:scan
+          cache-from: type=gha,scope=${{ matrix.module }}
+
+      - name: Trivy 설치 (체크섬 확인)
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+
+      - name: 검사 결과와 SBOM 만들기
+        env:
+          IMAGE: stock-system/${{ matrix.module }}:scan
+          MODULE: ${{ matrix.module }}
+        run: |
+          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --exit-code 0 \
+            --format sarif --output "trivy-image-${MODULE}.sarif" "$IMAGE"
+          trivy image --quiet --format cyclonedx --output "sbom-${MODULE}.cdx.json" "$IMAGE"
+
+      - name: 결과를 Security 탭에 올림
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-image-${{ matrix.module }}.sarif
+          category: trivy-image-${{ matrix.module }}
+
+      - name: SBOM 저장
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.module }}
+          path: sbom-${{ matrix.module }}.cdx.json
+          retention-days: 90
+
+      - name: 고칠 수 있는 CRITICAL 확인
+        env:
+          IMAGE: stock-system/${{ matrix.module }}:scan
+        run: trivy image --quiet --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
