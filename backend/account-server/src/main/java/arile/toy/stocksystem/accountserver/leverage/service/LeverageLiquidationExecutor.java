@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.accountserver.leverage.service;
 
+import arile.toy.stocksystem.accountserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.accountserver.leverage.dto.MarginStatus;
 import arile.toy.stocksystem.accountserver.leverage.entity.LeverageLiquidationEntity;
 import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntity;
@@ -12,6 +13,7 @@ import arile.toy.stocksystem.accountserver.trade.AppliedTradeKey;
 import arile.toy.stocksystem.accountserver.trade.service.TradeCostCalculator;
 import arile.toy.stocksystem.accountserver.useraccount.dto.AccountStatus;
 import arile.toy.stocksystem.accountserver.useraccount.entity.UserAccountEntity;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import arile.toy.stocksystem.accountserver.useraccount.repository.AccountBalanceCommand;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRedisRepository;
 import arile.toy.stocksystem.accountserver.useraccount.repository.UserAccountRepository;
@@ -42,6 +44,7 @@ public class LeverageLiquidationExecutor {
     private final LeveragePositionRedisSyncer redisSyncer;
     private final AccountMarginStatusSyncer accountMarginStatusSyncer;
     private final LiquidationEventPublisher liquidationEventPublisher;
+    private final AccountUpdateEventPublisher accountUpdateEventPublisher;
     private final AccountBalanceCommand accountBalanceCommand;
     private final TradeCostCalculator tradeCostCalculator;   // 청산 매도 수수료·세금
     private final CashLedgerRecorder cashLedgerRecorder;     // 현금 원장
@@ -132,8 +135,13 @@ public class LeverageLiquidationExecutor {
                     "Redis liquidation credit failed. username=%s, stockCode=%s".formatted(username, stockCode));
         }
 
-        liquidationEventPublisher.publish(
-                LiquidationExecutedEvent.of(username, stockCode, leverageRatio, quantity, settlementPrice, shortfall));
+        // 커밋된 뒤에만 알림: 청산 결과 알림 + 바뀐 잔고·포지션을 화면에 다시 보내게 함
+        LiquidationExecutedEvent event =
+                LiquidationExecutedEvent.of(username, stockCode, leverageRatio, quantity, settlementPrice, shortfall);
+        AfterCommit.run("liquidation notify username=" + username, () -> {
+            liquidationEventPublisher.publish(event);
+            accountUpdateEventPublisher.publish(username);
+        });
 
         log.warn("[Liquidation] executed. username={}, stockCode={}, leverageRatio={}, quantity={}, " +
                         "settlementPrice={}, proceeds={}, repaidLoan={}, fee={}, tax={}, shortfall={}, balanceAfter={}",

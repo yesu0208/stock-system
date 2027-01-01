@@ -23,6 +23,8 @@ import java.util.Optional;
 import java.time.ZoneOffset;
 import java.time.Instant;
 import java.time.Clock;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,6 +67,27 @@ class OtocoExitTransactionalServiceTest {
         then(otocoRepository).should().save(entity);
         then(stockServerOtocoResponseRepository).should().delete("user", 1L);
         then(otocoResponseEventPublisher).should().publishExitTriggered(any(), eq(OtocoLeg.TAKE_PROFIT));
+    }
+
+    @DisplayName("트랜잭션 안에서는 응답 삭제·청산 발동 알림을 커밋된 뒤에만 한다")
+    @Test
+    void givenTransaction_whenTriggering_thenNotifiesOnlyAfterCommit() {
+        givenEntity(OtocoStatus.WAITING_EXIT);
+        given(orderService.registerOrder(any(), eq(false))).willReturn(mock(OrderEntity.class));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            sut.triggerExit(OtocoFixtures.dto(OtocoStatus.WAITING_EXIT), OtocoLeg.TAKE_PROFIT);
+
+            then(stockServerOtocoResponseRepository).shouldHaveNoInteractions();
+            then(otocoResponseEventPublisher).shouldHaveNoInteractions();
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+            then(stockServerOtocoResponseRepository).should().delete("user", 1L);
+            then(otocoResponseEventPublisher).should().publishExitTriggered(any(), eq(OtocoLeg.TAKE_PROFIT));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @DisplayName("손절은 손절가로 주문한다")

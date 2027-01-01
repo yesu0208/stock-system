@@ -1,5 +1,6 @@
 package arile.toy.stocksystem.stockserver.otoco.service;
 
+import arile.toy.stocksystem.stockserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.stockserver.order.entity.OrderEntity;
 import arile.toy.stocksystem.stockserver.order.event.StockServerOrderRequestEvent;
 import arile.toy.stocksystem.stockserver.order.service.OrderService;
@@ -93,14 +94,19 @@ public class OtocoExitTransactionalService {
         entity.markCompleted(leg);
         otocoRepository.save(entity);
 
-        // 청산 주문 등록 완료: 이후 부가 작업 실패로 롤백되지 않도록 로그만 남김
-        try {
-            stockServerOtocoResponseRepository.delete(entity.getUsername(), entity.getOtocoId());
-        } catch (Exception e) {
-            log.warn("Otoco response delete failed after exit trigger. otocoId={}", entity.getOtocoId(), e);
-        }
-
-        otocoResponseEventPublisher.publishExitTriggered(OtocoDto.fromEntity(entity), leg);
+        // 응답 캐시 삭제·알림은 커밋된 뒤에만 (롤백되면 WAITING_EXIT 로 남아 다음 틱에 다시 시도함)
+        // 캐시 삭제 실패는 이미 커밋된 청산 주문과 어긋나게 롤백시키지 않도록 로그만 남김
+        String username = entity.getUsername();
+        Long otocoId = entity.getOtocoId();
+        OtocoDto completed = OtocoDto.fromEntity(entity);
+        AfterCommit.run("otoco exit triggered " + otocoId, () -> {
+            try {
+                stockServerOtocoResponseRepository.delete(username, otocoId);
+            } catch (Exception e) {
+                log.warn("Otoco response delete failed after exit trigger. otocoId={}", otocoId, e);
+            }
+            otocoResponseEventPublisher.publishExitTriggered(completed, leg);
+        });
     }
 
     private void failExit(OtocoEntity entity, OtocoLeg leg) {
@@ -111,11 +117,17 @@ public class OtocoExitTransactionalService {
         entity.changeStatus(OtocoStatus.CANCELED);
         otocoRepository.save(entity);
 
-        try {
-            stockServerOtocoResponseRepository.delete(entity.getUsername(), entity.getOtocoId());
-        } catch (Exception e) {
-            log.warn("Otoco response delete failed after exit failure. otocoId={}", entity.getOtocoId(), e);
-        }
-        otocoResponseEventPublisher.publishExitFailed(OtocoDto.fromEntity(entity), OtocoResultCode.INTERNAL_ERROR);
+        // 응답 캐시 삭제·실패 알림은 CANCELED 가 커밋된 뒤에만
+        String username = entity.getUsername();
+        Long otocoId = entity.getOtocoId();
+        OtocoDto failed = OtocoDto.fromEntity(entity);
+        AfterCommit.run("otoco exit failed " + otocoId, () -> {
+            try {
+                stockServerOtocoResponseRepository.delete(username, otocoId);
+            } catch (Exception e) {
+                log.warn("Otoco response delete failed after exit failure. otocoId={}", otocoId, e);
+            }
+            otocoResponseEventPublisher.publishExitFailed(failed, OtocoResultCode.INTERNAL_ERROR);
+        });
     }
 }

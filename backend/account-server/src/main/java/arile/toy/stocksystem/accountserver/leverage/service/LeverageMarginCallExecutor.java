@@ -1,11 +1,13 @@
 package arile.toy.stocksystem.accountserver.leverage.service;
 
+import arile.toy.stocksystem.accountserver.common.tx.AfterCommit;
 import arile.toy.stocksystem.accountserver.leverage.dto.MarginStatus;
 import arile.toy.stocksystem.accountserver.leverage.entity.LeveragePositionEntity;
 import arile.toy.stocksystem.accountserver.leverage.event.MarginCallEvent;
 import arile.toy.stocksystem.accountserver.leverage.event.publisher.MarginCallEventPublisher;
 import arile.toy.stocksystem.accountserver.leverage.repository.LeveragePositionRepository;
 import arile.toy.stocksystem.accountserver.stockprice.repository.StockSummaryRedisRepository;
+import arile.toy.stocksystem.accountserver.useraccount.event.publisher.AccountUpdateEventPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -30,6 +32,7 @@ public class LeverageMarginCallExecutor {
     private final LeveragePositionRedisSyncer redisSyncer;
     private final AccountMarginStatusSyncer accountMarginStatusSyncer;
     private final MarginCallEventPublisher marginCallEventPublisher;
+    private final AccountUpdateEventPublisher accountUpdateEventPublisher;
 
     public enum MarginCallOutcome {
         NEW_MARGIN_CALL,
@@ -56,6 +59,7 @@ public class LeverageMarginCallExecutor {
         if (position.getLoanAmount() <= 0) {
             if (position.getMarginStatus() != MarginStatus.NORMAL) {
                 transitionToNormal(position);
+                notifyAfterCommit(position.getUsername(), null);   // 대출을 다 갚은 경우: 배지만 다시 보냄
                 return MarginCallOutcome.RECOVERED;
             }
             return MarginCallOutcome.UNCHANGED;
@@ -83,7 +87,9 @@ public class LeverageMarginCallExecutor {
         // MARGIN_CALL 상태 — 재평가 시점 (D+1 종가 기준)
         if (!below) {
             transitionToNormal(position);
-            publishRecoveredEvent(position, ratio);
+            notifyAfterCommit(position.getUsername(),
+                    MarginCallEvent.of(position.getUsername(), position.getStockCode(),
+                            position.getLeverageRatio(), MarginStatus.NORMAL, ratio));
             return MarginCallOutcome.RECOVERED;
         }
 
@@ -97,7 +103,7 @@ public class LeverageMarginCallExecutor {
         redisSyncer.sync(position);
         accountMarginStatusSyncer.resync(position.getUsername());
 
-        marginCallEventPublisher.publish(
+        notifyAfterCommit(position.getUsername(),
                 MarginCallEvent.of(position.getUsername(), position.getStockCode(),
                         position.getLeverageRatio(), MarginStatus.MARGIN_CALL, ratio));
 
@@ -118,7 +124,7 @@ public class LeverageMarginCallExecutor {
         redisSyncer.sync(position);
         accountMarginStatusSyncer.resync(position.getUsername());
 
-        marginCallEventPublisher.publish(
+        notifyAfterCommit(position.getUsername(),
                 MarginCallEvent.of(position.getUsername(), position.getStockCode(),
                         position.getLeverageRatio(), MarginStatus.LIQUIDATION_PENDING, ratio));
 
@@ -126,10 +132,14 @@ public class LeverageMarginCallExecutor {
                 position.getUsername(), position.getStockCode(), position.getLeverageRatio(), ratio);
     }
 
-    private void publishRecoveredEvent(LeveragePositionEntity position, double ratio) {
-        marginCallEventPublisher.publish(
-                MarginCallEvent.of(position.getUsername(), position.getStockCode(),
-                        position.getLeverageRatio(), MarginStatus.NORMAL, ratio));
+    // 커밋된 뒤에만 알림: 마진 상태 알림(event 가 있을 때) + 바뀐 배지·계좌를 화면에 다시 보내게 함
+    private void notifyAfterCommit(String username, MarginCallEvent event) {
+        AfterCommit.run("margin status notify username=" + username, () -> {
+            if (event != null) {
+                marginCallEventPublisher.publish(event);
+            }
+            accountUpdateEventPublisher.publish(username);
+        });
     }
 
     private Long resolveCurrentPrice(String stockCode) {
