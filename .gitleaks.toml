@@ -1,0 +1,14 @@
+# gitleaks 설정: 기본 규칙을 모두 쓰고, 실제 비밀값이 아닌 테스트용 고정값만 제외한다
+# 제외할 값을 추가할 때는 그 값이 운영에서 쓰이지 않는다는 것을 확인한 뒤, 값 자체를 정확히 적는다
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "테스트 전용 고정값"
+regexTarget = "secret"
+regexes = [
+  # bff application.yaml 의 test 프로필 JWT 서명 키 (운영은 환경 변수 SECRET_KEY 를 씀)
+  '''^eDlsi387fhsEucu7xhsEehd8fys7ejcSdFeDF92w738lfskc''',
+  # JwtServiceTest 의 서명 키
+  '''^0123456789abcdef0123456789abcdef$''',
+]
