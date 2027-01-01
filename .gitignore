@@ -235,6 +235,9 @@ web_modules/
 .env.local
 .env.production
 
+# 로컬 전용 docker compose 설정 (포트 등 PC 마다 다른 값)
+docker-compose.override.yml
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

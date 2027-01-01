@@ -42,7 +42,7 @@ class AdminAccountInitializerTest {
     void setUp() {
         properties = new AdminAccountProperties();
         properties.setUsername("admin");
-        properties.setPassword("admin-password!1");
+        properties.setPassword("adminpw12!");
         initializer = new AdminAccountInitializer(
                 properties, userRepository, bCryptPasswordEncoder, userCreatedEventPublisher);
     }
@@ -59,11 +59,30 @@ class AdminAccountInitializerTest {
         verifyNoInteractions(userRepository, bCryptPasswordEncoder, userCreatedEventPublisher);
     }
 
+    @ParameterizedTest(name = "username=[{0}], password=[{1}]")
+    @CsvSource(value = {
+            "Admin, adminpw12!",
+            "adm, adminpw12!",
+            "admin, Adminpw12!",
+            "admin, adminpw12!adminpw12!a",
+            "admin, admin-pw12!",
+            "admin, adminpw12"
+    })
+    @DisplayName("관리자 계정 설정이 가입 규칙에 맞지 않으면 계정도 계좌도 만들지 않는다")
+    void invalidSettings_skips(String username, String password) {
+        properties.setUsername(username);
+        properties.setPassword(password);
+
+        initializer.run(null);
+
+        verifyNoInteractions(userRepository, bCryptPasswordEncoder, userCreatedEventPublisher);
+    }
+
     @Test
     @DisplayName("관리자 계정이 없으면 ADMIN 권한과 기본 닉네임으로 생성하고 계좌 생성을 요청한다")
     void createsAdmin() {
         given(userRepository.findByUsername("admin")).willReturn(Optional.empty());
-        given(bCryptPasswordEncoder.encode("admin-password!1")).willReturn("encoded");
+        given(bCryptPasswordEncoder.encode("adminpw12!")).willReturn("encoded");
 
         initializer.run(null);
 
@@ -110,7 +129,7 @@ class AdminAccountInitializerTest {
     @DisplayName("계좌 생성 요청 발행에 실패해도 예외를 던지지 않아 서버 시작을 막지 않는다")
     void publishFails_doesNotBlockStartup() {
         given(userRepository.findByUsername("admin")).willReturn(Optional.empty());
-        given(bCryptPasswordEncoder.encode("admin-password!1")).willReturn("encoded");
+        given(bCryptPasswordEncoder.encode("adminpw12!")).willReturn("encoded");
         willThrow(new RedisConnectionFailureException("redis down"))
                 .given(userCreatedEventPublisher).publishUserCreatedEvent(any());
 

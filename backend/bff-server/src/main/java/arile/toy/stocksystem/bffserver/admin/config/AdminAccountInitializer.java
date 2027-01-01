@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.bffserver.admin.config;
 
 import arile.toy.stocksystem.bffserver.user.dto.Role;
+import arile.toy.stocksystem.bffserver.user.dto.UserInputRules;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
 import arile.toy.stocksystem.bffserver.user.event.UserCreatedEvent;
 import arile.toy.stocksystem.bffserver.user.event.publisher.UserCreatedEventPublisher;
@@ -31,6 +32,14 @@ public class AdminAccountInitializer implements ApplicationRunner {
 
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             log.warn("관리자 계정 설정(admin.username/admin.password)이 비어있어 초기화를 건너뜁니다.");
+            return;
+        }
+
+        // 가입과 같은 규칙을 따라야 함 (어기면 계정을 만들어도 로그인할 수 없음)
+        if (!UserInputRules.isValidUsername(username) || !UserInputRules.isValidPassword(password)) {
+            log.error("관리자 계정 설정이 가입 규칙에 맞지 않아 초기화를 건너뜁니다. "
+                    + "아이디는 4~20자 영어 소문자·숫자, 비밀번호는 8~20자 영어 소문자·숫자·특수문자(!@#$%^&*)를 각각 1개 이상 포함해야 합니다. "
+                    + "username={}", username);
             return;
         }
 
