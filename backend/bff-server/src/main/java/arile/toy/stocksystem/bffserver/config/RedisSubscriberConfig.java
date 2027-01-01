@@ -6,6 +6,7 @@ import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationB
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.config.RedisListenerConfigUtils;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
@@ -26,7 +27,12 @@ public class RedisSubscriberConfig {
     private final RedisRankUpdatedEventSubscriber redisRankUpdatedEventSubscriber;
     private final WebSocketSessionRevocationBroadcaster webSocketSessionRevocationBroadcaster;
 
-    @Bean
+    /**
+     * 빈 이름을 Spring Data Redis 의 기본 리스너 컨테이너 이름(redisMessageListenerContainer)으로 둔다.
+     * Spring Boot 는 이 이름의 빈이 없으면 리스너 컨테이너를 하나 더 만들고, 그러면 컨테이너를 주입받는 곳이
+     * 둘 중 하나를 고르지 못해 서버가 뜨지 않는다.
+     */
+    @Bean(name = RedisListenerConfigUtils.REDIS_MESSAGE_LISTENER_BEAN_NAME)
     public RedisMessageListenerContainer redisContainer() {
 
         RedisMessageListenerContainer container =
