@@ -119,6 +119,8 @@ k6 부하 테스트(초당 20 → 50 → 100건 주문)와 Prometheus/Grafana �
 | 장 마감 후 들어온 주문이 응답 없이 사라짐 | 주문·자동주문·트레일링 스탑·OTOCO 컨슈머에 MARKET_CLOSED 오류 알림 추가 |
 | Redis Streams 가 끝없이 커져 메모리가 차면(noeviction) 주문·체결 쓰기가 실패 | 5분마다 모든 소비자 그룹이 처리한 레코드만 지움(XTRIM MINID), DLQ 는 최근 1만 건, 비상 상한 20만 건 + 알림 |
 | 장 운영 중 배포 시 체결과 시세가 중단 | GitHub Actions에서 평일 08:40~20:15 배포를 차단하고, 20:30 자동 배포 |
+| 리프레시 토큰이 복사되면 공격자가 계속 로그인해 있을 수 있음 | 재발급할 때마다 토큰을 바꾸고 이미 쓴 토큰이 다시 오면 그 사용자의 세션을 모두 끊음, 여러 탭의 동시 재발급은 Web Locks 와 3초 유예로 구분 ([인증과 요청 보호](docs/authentication.md)) |
+| 응답이 끊긴 뒤 다시 보낸 요청이 두 번 처리될 위험 | Idempotency-Key 필터(Redis)가 처음 응답을 재생하고, 주문은 clientOrderId(DB UNIQUE)와 같은 번호로 두 겹 확인 |
 | `/actuator` 엔드포인트 외부 노출 | 현재 배포(EC2 + nginx)는 nginx 가 `/actuator` 를 bff 로 프록시하지 않고 404 반환 (Prometheus 는 내부망에서 직접 수집). 아래 Terraform 구조(ALB)로 옮기면 ALB 리스너 규칙으로 같은 처리 |
 
 ## 개발 환경
@@ -144,6 +146,8 @@ k6 부하 테스트(초당 20 → 50 → 100건 주문)와 Prometheus/Grafana �
 #### Security
 - Spring Security
 - JJWT (JWT Authentication)
+- TOTP 2단계 인증 (RFC 6238, 비밀값 AES-256-GCM 암호화), 위험한 작업의 본인 확인(step-up)
+- 자세한 흐름: [인증과 요청 보호](docs/authentication.md)
 
 #### Real-time Communication
 - Spring WebSocket
