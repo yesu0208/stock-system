@@ -79,6 +79,8 @@ docker compose logs | grep -E "Successfully applied|up to date|Started .*Applica
 ```bash
 sudo cp deploy/nginx/stock-system.conf /etc/nginx/sites-available/stock-system
 sudo ln -s /etc/nginx/sites-available/stock-system /etc/nginx/sites-enabled/
+# 기본 사이트는 지움: 이 설정의 기본 server(도메인이 아닌 Host 는 응답 없이 끊음)와 default_server 가 겹침
+sudo rm -f /etc/nginx/sites-enabled/default
 sudo certbot --nginx -d stock-system.cloud -d www.stock-system.cloud
 sudo nginx -t && sudo systemctl reload nginx
 ```
