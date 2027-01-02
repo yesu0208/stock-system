@@ -223,11 +223,36 @@ class IdempotencyFilterTest {
         void anonymous() throws Exception {
             SecurityContextHolder.clearContext();
 
-            run(request("POST", "/api/v1/users/authenticate", "{}", KEY), controller(200));
-            run(request("POST", "/api/v1/users/authenticate", "{}", KEY), controller(200));
+            run(request("POST", "/api/v1/otocos", "{}", KEY), controller(200));
+            run(request("POST", "/api/v1/otocos", "{}", KEY), controller(200));
 
             assertThat(handled.get()).isEqualTo(2);
             assertThat(store).isEmpty();
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {
+                "/api/v1/auth/totp/enable", "/api/v1/auth/totp/recovery-codes", "/api/v1/auth/totp/setup",
+                "/api/v1/auth/step-up", "/api/v1/auth/refresh",
+                "/api/v1/users/authenticate/otp", "/api/v1/users/password", "/api/v1/users"
+        })
+        @DisplayName("인증 API 는 키가 있어도 저장하지 않고 매번 처리 (토큰·복구 코드·OTP 비밀값을 Redis 에 남기지 않음)")
+        void authApi(String uri) throws Exception {
+            run(request("POST", uri, "{}", KEY), controller(200));
+            run(request("POST", uri, "{}", KEY), controller(200));
+
+            assertThat(handled.get()).isEqualTo(2);
+            assertThat(store).isEmpty();
+        }
+
+        @Test
+        @DisplayName("경로 중간에 users 가 있는 관리자 API 는 그대로 적용한다")
+        void adminUsersPathStillApplies() throws Exception {
+            run(request("POST", "/api/v1/admin/users/user2/totp-reset", "", KEY), controller(204));
+            MockHttpServletResponse replayed = run(request("POST", "/api/v1/admin/users/user2/totp-reset", "", KEY), controller(204));
+
+            assertThat(handled.get()).isEqualTo(1);
+            assertThat(replayed.getHeader(IdempotencyFilter.REPLAYED_HEADER)).isEqualTo("true");
         }
     }
 

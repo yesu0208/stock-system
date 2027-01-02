@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
  *      처리 중에 같은 요청 → 409 / 같은 키로 다른 요청 → 422 / 저장된 결과 → 처리하지 않고 그대로 재생(Idempotent-Replayed: true)
  *  - '같은 요청' = 메서드·경로·쿼리·본문의 SHA-256 (같은 키를 다른 API 에 쓰면 422)
  *  - 저장하지 않는 응답: 5xx, 408·425·428(추가 인증 필요)·429 — 다시 보내야 하는 응답이라, 저장하면 인증 뒤 재전송에도 같은 실패가 재생됨
+ *  - 인증 API(/api/{버전}/auth/**, /api/{버전}/users/**)는 키가 있어도 그대로 처리: 응답에 토큰·복구 코드·OTP 비밀값이 있어
+ *    Redis 에 24시간 남기면 안 되고, 다시 보내도 결과가 같거나(재발급·설정) 다시 확인하는 것이 맞음(로그인·비밀번호)
  *  - Redis 를 쓸 수 없으면 처리하지 않고 503 ('한 번만'을 보장할 수 없으면 중복보다 실패가 나음)
  *  - 보안 필터 다음에 둠 (사용자별로 나누고, 인증·권한 실패는 저장할 필요가 없으므로)
  */
@@ -58,6 +60,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     private static final Pattern VALID_KEY = Pattern.compile("[A-Za-z0-9_-]{8,64}");
     private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
     private static final Set<Integer> RETRYABLE_4XX = Set.of(408, 425, 428, 429);
+    private static final Pattern AUTH_PATH = Pattern.compile("/api/[^/]+/(auth|users)(/.*)?");
 
     private final StringRedisTemplate redisTemplate;
 
@@ -69,7 +72,8 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !WRITE_METHODS.contains(request.getMethod().toUpperCase())
                 || request.getHeader(HEADER) == null
-                || !request.getRequestURI().startsWith("/api/");
+                || !request.getRequestURI().startsWith("/api/")
+                || AUTH_PATH.matcher(request.getRequestURI()).matches();
     }
 
     @Override
