@@ -42,7 +42,7 @@ function errorMessage(err: unknown, fallback: string): string {
 
 // 오류 문구: 나타날 때 창이 부드럽게 늘어나고 사라질 때 줄어듦 (로그인 화면과 같은 방식)
 //  사라질 때도 줄어드는 동안 마지막 문구를 그대로 보여 줌
-function ErrorSlot({ message }: { message: string }) {
+export function ErrorSlot({ message }: { message: string }) {
     const [shown, setShown] = useState(message);
     if (message && message !== shown) {
         setShown(message);

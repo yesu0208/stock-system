@@ -1,6 +1,7 @@
 import axios from './axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
+import { forgetStepUpToken } from './stepUpToken'
 import { refreshAccessTokenOnce } from './tokenRefresh'
 
 export interface SignUpRequest { username: string; nickname: string; password: string }
@@ -57,6 +58,7 @@ export async function logout() {
 
     // 1) 토큰 제거
     tokenStorage.clear()
+    forgetStepUpToken()
 
     // 2) STOMP 연결 종료
     disconnectStomp()

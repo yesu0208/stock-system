@@ -1,13 +1,15 @@
-import axios from 'axios'
+import axios, { AxiosHeaders } from 'axios'
 import type { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
 import { refreshAccessTokenOnce } from './tokenRefresh'
 import { newRequestId } from '../lib/requestId'
+import { stepUpTokenFor } from './stepUpToken'
 // import { reconnectStomp } from './stompClient'
 
 interface CustomAxiosRequestConfig extends AxiosRequestConfig {
     _retry?: boolean
+    _stepUpTries?: number
 }
 
 const instance = axios.create({
@@ -23,6 +25,16 @@ function bearerToken(config: AxiosRequestConfig): string | null {
         return null
     }
     return authorization.slice('Bearer '.length)
+}
+
+const STEP_UP_HEADER = 'X-Step-Up-Token'
+// 기억한 토큰으로 한 번, 그것도 거절되면 확인 창으로 받은 토큰으로 한 번
+const MAX_STEP_UP_TRIES = 2
+
+function headerValue(config: AxiosRequestConfig, name: string): string | null {
+    const headers = config.headers
+    const value = headers instanceof AxiosHeaders ? headers.get(name) : headers?.[name]
+    return typeof value === 'string' ? value : null
 }
 
 const IDEMPOTENCY_HEADER = 'Idempotency-Key'
@@ -73,6 +85,24 @@ instance.interceptors.response.use(
     (response: AxiosResponse) => response,
     async (error: AxiosError) => {
         const originalRequest = error.config as CustomAxiosRequestConfig
+
+        // 428: 위험한 작업이라 본인 확인이 필요 → 토큰을 받아 같은 요청(같은 Idempotency-Key)을 다시 보냄
+        if (
+            error.response?.status === 428 &&
+            originalRequest &&
+            (originalRequest._stepUpTries ?? 0) < MAX_STEP_UP_TRIES
+        ) {
+            originalRequest._stepUpTries = (originalRequest._stepUpTries ?? 0) + 1
+            let stepUpToken: string
+            try {
+                stepUpToken = await stepUpTokenFor(headerValue(originalRequest, STEP_UP_HEADER))
+            } catch {
+                return Promise.reject(error)   // 확인 창을 취소하면 원래 428 (문구는 서버가 정함)
+            }
+            originalRequest.headers = originalRequest.headers ?? {}
+            originalRequest.headers[STEP_UP_HEADER] = stepUpToken
+            return instance(originalRequest)
+        }
 
         // 일반 요청 401 → refresh 시도
         if (
