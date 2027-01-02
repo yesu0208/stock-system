@@ -7,7 +7,7 @@ useDefault = true
 description = "테스트 전용 고정값"
 regexTarget = "secret"
 regexes = [
-  # bff application.yaml 의 test 프로필 JWT 서명 키 (운영은 환경 변수 SECRET_KEY 를 씀)
+  # bff 테스트 설정(src/test/resources/application-test.yaml)의 JWT 서명 키 (운영은 환경 변수 SECRET_KEY 를 씀)
   '''^eDlsi387fhsEucu7xhsEehd8fys7ejcSdFeDF92w738lfskc''',
   # JwtServiceTest 의 서명 키
   '''^0123456789abcdef0123456789abcdef$''',
