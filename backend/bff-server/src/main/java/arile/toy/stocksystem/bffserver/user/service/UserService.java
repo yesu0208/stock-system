@@ -141,6 +141,13 @@ public class UserService implements UserDetailsService {
         return new UserAuthenticationResponse(accessToken);
     }
 
+    /** 비밀번호가 맞는지만 확인 (추가 인증), 없는 사용자면 false */
+    public boolean matchesPassword(String username, String rawPassword) {
+        return userRepository.findByUsername(username)
+                .map(user -> bCryptPasswordEncoder.matches(rawPassword, user.getPassword()))
+                .orElse(false);
+    }
+
     /**
      * 비밀번호 변경 직후 이 브라우저에 새 리프레시 토큰 발급 (다른 기기의 토큰은 이미 폐기됨)
      * 프론트는 이어서 /auth/refresh 로 새 액세스 토큰을 받아 로그인 상태를 유지

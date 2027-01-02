@@ -45,6 +45,9 @@ auth:
     encryption-key: ${TOTP_ENC_KEY:}
     # true 면 키가 없을 때 서버가 뜨지 않음 (운영). false 면 JWT 키에서 만든 키로 대신함 (로컬·테스트)
     require-key: false
+  step-up:
+    # 추가 인증(본인 확인) 토큰의 유효 시간. 이 시간 안에는 위험한 작업을 다시 묻지 않음
+    ttl: 5m
 
 account:
   initial-balance: 1000000000

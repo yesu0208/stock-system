@@ -328,6 +328,20 @@ class UserServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("matchesPassword: 비밀번호가 맞으면 true, 틀리거나 없는 사용자면 false")
+    void matchesPassword() {
+        givenUser();
+        given(bCryptPasswordEncoder.matches("password1!", "encoded-pw")).willReturn(true);
+        given(bCryptPasswordEncoder.matches("wrong", "encoded-pw")).willReturn(false);
+
+        assertThat(userService.matchesPassword(USERNAME, "password1!")).isTrue();
+        assertThat(userService.matchesPassword(USERNAME, "wrong")).isFalse();
+
+        given(userRepository.findByUsername("nobody")).willReturn(Optional.empty());
+        assertThat(userService.matchesPassword("nobody", "password1!")).isFalse();
+    }
+
     // ===================== 로그인 2단계 (OTP) =====================
 
     @Nested
