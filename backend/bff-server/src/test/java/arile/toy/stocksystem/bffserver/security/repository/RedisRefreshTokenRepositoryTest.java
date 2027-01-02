@@ -8,7 +8,10 @@ import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +31,8 @@ class RedisRefreshTokenRepositoryTest {
     private SetOperations<String, String> setOps;
     private RedisRefreshTokenRepository repository;
 
+    private static final Instant NOW = Instant.parse("2027-01-02T06:00:00Z");
+
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
@@ -36,7 +41,7 @@ class RedisRefreshTokenRepositoryTest {
         setOps = mock(SetOperations.class);
         doReturn(valueOps).when(redisTemplate).opsForValue();
         doReturn(setOps).when(redisTemplate).opsForSet();   // 사용자별 목록
-        repository = new RedisRefreshTokenRepository(redisTemplate);
+        repository = new RedisRefreshTokenRepository(redisTemplate, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -80,6 +85,36 @@ class RedisRefreshTokenRepositoryTest {
         assertThat(repository.consume("jti-1")).isEqualTo("user1");
         assertThat(repository.consume("jti-1")).isNull();
         verify(setOps).remove("refresh:user:user1", "jti-1");
+    }
+
+    @Test
+    @DisplayName("consume: 꺼낸 토큰에는 재발급에 쓴 시각을 15일 동안 남긴다")
+    void consume_marksRotation() {
+        given(valueOps.getAndDelete("refresh:jti-1")).willReturn("user1");
+
+        repository.consume("jti-1");
+
+        verify(valueOps).set("refresh:used:jti-1", String.valueOf(NOW.toEpochMilli()), Duration.ofDays(15));
+    }
+
+    @Test
+    @DisplayName("consume: 없는 토큰이면 사용 표시를 남기지 않는다")
+    void consume_missing_noMark() {
+        given(valueOps.getAndDelete("refresh:jti-1")).willReturn(null);
+
+        repository.consume("jti-1");
+
+        verify(valueOps, never()).set(anyString(), anyString(), ArgumentMatchers.any(Duration.class));
+    }
+
+    @Test
+    @DisplayName("rotatedAt: 사용 표시가 있으면 그 시각, 없으면 빈 값")
+    void rotatedAt() {
+        given(valueOps.get("refresh:used:jti-1")).willReturn(String.valueOf(NOW.toEpochMilli()));
+        given(valueOps.get("refresh:used:jti-2")).willReturn(null);
+
+        assertThat(repository.rotatedAt("jti-1")).contains(NOW);
+        assertThat(repository.rotatedAt("jti-2")).isEmpty();
     }
 
     @Test
