@@ -8,7 +8,7 @@ import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.nio.ByteBuffer;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -73,8 +73,10 @@ public class TotpSecretCipher {
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
             cipher.updateAAD(username.getBytes(StandardCharsets.UTF_8));
             byte[] encrypted = cipher.doFinal(secret);
-            byte[] stored = ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array();
-            return VERSION_PREFIX + Base64.getEncoder().encodeToString(stored);
+            ByteArrayOutputStream stored = new ByteArrayOutputStream();
+            stored.writeBytes(iv);
+            stored.writeBytes(encrypted);
+            return VERSION_PREFIX + Base64.getEncoder().encodeToString(stored.toByteArray());
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("TOTP secret encryption failed", e);
         }
