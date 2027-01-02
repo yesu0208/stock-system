@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  세 서버가 함께 쓰는 로그 설정 (common 모듈에 있어 각 서버의 클래스패스에 함께 들어감)
+  Spring Boot 기본 설정(기본 패턴·콘솔 출력·logging.level 설정)을 그대로 쓰고,
+  메시지 변환어(%m·%msg·%message)만 줄바꿈을 바꾸는 변환기로 바꿔 로그 주입을 막는다
+  로그는 콘솔(도커 로그)로만 남긴다 (파일 출력 없음, Spring Boot 기본 동작과 같음)
+-->
+<configuration>
+    <conversionRule conversionWord="m" class="arile.toy.stocksystem.common.logging.CrlfEscapingMessageConverter"/>
+    <conversionRule conversionWord="msg" class="arile.toy.stocksystem.common.logging.CrlfEscapingMessageConverter"/>
+    <conversionRule conversionWord="message" class="arile.toy.stocksystem.common.logging.CrlfEscapingMessageConverter"/>
+
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

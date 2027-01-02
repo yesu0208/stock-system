@@ -21,6 +21,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -418,6 +420,21 @@ class LeveragePositionApplyServiceTest {
             verify(redisSyncer).sync(position);
         }
 
+        @ParameterizedTest(name = "quantity={0}")
+        @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+        @DisplayName("0 이하 수량은 예약하지 않는다 (매도 가능 수량이 늘어나지 않음)")
+        void whenQuantityNotPositive_returnsFalse(int quantity) {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+
+            assertThat(service.reserveLeverageStock(USERNAME, STOCK_CODE, RATIO, quantity)).isFalse();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            verify(leveragePositionRepository, never()).save(any());
+            verifyNoInteractions(redisSyncer);
+        }
+
         @Test
         @DisplayName("마진콜 상태여도 청산 확정 전이면 매도 예약할 수 있다 (가용 수량 전량)")
         void whenMarginCall_allowsFullAvailableQuantity() {
@@ -444,6 +461,33 @@ class LeveragePositionApplyServiceTest {
 
             verify(leveragePositionRepository, never()).save(any());
             verifyNoInteractions(redisSyncer);
+        }
+
+        @ParameterizedTest(name = "quantity={0}")
+        @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+        @DisplayName("0 이하 수량은 되돌리지 않는다 (매도 가능 수량이 줄어들지 않음)")
+        void whenQuantityNotPositive_returnsFalse(int quantity) {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, quantity)).isFalse();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(6);
+            verify(leveragePositionRepository, never()).save(any());
+            verifyNoInteractions(redisSyncer);
+        }
+
+        @Test
+        @DisplayName("아주 큰 수량이 와도 int 범위를 넘쳐 음수가 되지 않고 보유 수량까지만 되돌린다")
+        void whenQuantityHuge_capsAtHeldQuantity() {
+            LeveragePositionEntity position = position(10, 700_000L, 700_100L);
+            position.setAvailableQuantity(6);
+            givenPosition(position);
+
+            assertThat(service.refundReservedLeverageStock(USERNAME, STOCK_CODE, RATIO, Integer.MAX_VALUE)).isTrue();
+
+            assertThat(position.getAvailableQuantity()).isEqualTo(10);
         }
 
         @Test

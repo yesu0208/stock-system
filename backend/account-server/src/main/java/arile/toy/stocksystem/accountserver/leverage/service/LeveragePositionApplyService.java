@@ -346,7 +346,8 @@ public class LeveragePositionApplyService {
     // 예약·환불 본문을 잠근 포지션 기준 메서드로 분리 (멱등 버전과 공용)
     private boolean reserveLocked(LeveragePositionEntity position, int quantity) {
 
-        if (position == null || position.getAvailableQuantity() < quantity) {
+        // 0 이하 수량은 차감이 아니라 늘리는 결과가 되므로 받지 않음
+        if (position == null || quantity <= 0 || position.getAvailableQuantity() < quantity) {
             return false;
         }
 
@@ -364,12 +365,14 @@ public class LeveragePositionApplyService {
 
     private boolean refundLocked(LeveragePositionEntity position, int quantity) {
 
-        if (position == null) {
+        if (position == null || quantity <= 0) {
             return false;
         }
 
         // 매도 가능 수량이 보유 수량을 넘지 않게 보정 (장 마감 정산 뒤 늦게 도착한 환불 대비)
-        position.setAvailableQuantity(Math.min(position.getAvailableQuantity() + quantity, position.getQuantity()));
+        // long 으로 더해 아주 큰 수량이 와도 int 범위를 넘쳐 음수가 되지 않게 함
+        long restored = (long) position.getAvailableQuantity() + quantity;
+        position.setAvailableQuantity((int) Math.min(restored, position.getQuantity()));
         leveragePositionRepository.save(position);
 
         redisSyncer.sync(position);

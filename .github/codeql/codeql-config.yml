@@ -1,0 +1,9 @@
+# CodeQL 분석 설정 (codeql.yaml 의 init 단계에서 읽음)
+name: stock-system CodeQL config
+
+# 로그 주입(java/log-injection)은 로그를 출력하는 단계에서 모든 메시지의 줄바꿈을 \r·\n 글자로 바꿔 막는다
+# (backend/common 의 logback-spring.xml, CrlfEscapingMessageConverter). CodeQL 은 이 출력 설정을 알지 못해
+# 사용자 값을 넣는 로그 호출마다 경고하므로 이 규칙만 분석에서 뺀다
+query-filters:
+  - exclude:
+      id: java/log-injection

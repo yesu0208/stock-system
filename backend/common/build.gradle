@@ -1,4 +1,4 @@
-// 공통 모듈: 서버들이 함께 쓰는 Redis Stream 컨슈머 기반 클래스, Redis 연결 풀 설정
+// 공통 모듈: 서버들이 함께 쓰는 Redis Stream 컨슈머 기반 클래스, Redis 연결 풀 설정, 로그 설정(logback-spring.xml)
 // 의존성은 각 서버가 이미 가지고 있으므로 compileOnly 로만 둠 (버전은 Spring Boot BOM 기준)
 dependencyManagement {
     imports {
@@ -14,6 +14,7 @@ dependencies {
     compileOnly 'io.micrometer:micrometer-core'
     compileOnly 'jakarta.annotation:jakarta.annotation-api'
     compileOnly 'org.slf4j:slf4j-api'
+    compileOnly 'ch.qos.logback:logback-classic'
 
     testImplementation 'org.springframework.data:spring-data-redis'
     testImplementation 'org.apache.commons:commons-pool2'
@@ -22,6 +23,8 @@ dependencies {
     testImplementation 'io.micrometer:micrometer-core'
     testImplementation 'jakarta.annotation:jakarta.annotation-api'
     testImplementation 'org.slf4j:slf4j-api'
+    testImplementation 'ch.qos.logback:logback-classic'
+    testImplementation 'org.springframework.boot:spring-boot'
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testImplementation 'org.mockito:mockito-core'
