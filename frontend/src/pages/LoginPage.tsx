@@ -64,6 +64,15 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
     // 마운트 시 fade-in 트리거
     const [isEntering, setIsEntering] = useState(true)
 
+    // 인증 번호 ↔ 복구 코드 전환, 처음으로: 회원가입·로그인 화면 전환처럼 잠깐 어두워졌다가 밝아짐
+    const [isSwitching, setIsSwitching] = useState(false)
+
+    const switchWithFade = (change: () => void) => {
+        setIsSwitching(true)
+        change()
+        window.setTimeout(() => setIsSwitching(false), 20)
+    }
+
     useEffect(() => {
         const timer = window.setTimeout(() => setIsEntering(false), 20)
         return () => window.clearTimeout(timer)
@@ -97,6 +106,7 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
         setError(message)
     }
 
+
     const handleOtpSubmit = async () => {
         const code = otpCode.trim()
         const valid = useRecoveryCode ? code.replace(/[\s-]/g, '').length === 10 : /^\d{6}$/.test(code)
@@ -120,14 +130,18 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
             await new Promise((resolve) => setTimeout(resolve, MIN_LOADING_MS))
 
             const status = (err as { response?: { status?: number } })?.response?.status
+            // 문구는 서버가 정함 (줄바꿈 포함), 서버 문구가 없을 때만 기본 문구
             const serverMessage = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+            const message = serverMessage ?? (status === 410 || status === 429
+                ? '처음부터 다시 로그인해 주세요.'
+                : '인증 번호가 맞지 않습니다.')
             setState('failure')
 
             window.setTimeout(() => {
                 setState('idle')
                 if (status === 410 || status === 429) {
                     // 확인표가 만료됐거나(410) 5번 틀려 잠김(429): 확인표가 없어졌으므로 비밀번호부터 다시
-                    resetToPasswordStep(serverMessage ?? '처음부터 다시 로그인해 주세요.')
+                    resetToPasswordStep(message)
                 } else {
                     setOtpCode('')
                     setOtpInvalid(false)
@@ -135,9 +149,7 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
             }, 1800)
 
             setOtpInvalid(true)
-            setError(status === 410 || status === 429
-                ? (serverMessage ?? '처음부터 다시 로그인해 주세요.')
-                : (useRecoveryCode ? '복구 코드가 맞지 않습니다.' : '인증 번호가 맞지 않습니다.'))
+            setError(message)
         }
     }
 
@@ -225,7 +237,7 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
     }
 
     return (
-        <div className={`login-wrapper${state === 'exiting' ? ' is-exiting' : ''}${isEntering ? ' is-entering' : ''}`}>
+        <div className={`login-wrapper${state === 'exiting' ? ' is-exiting' : ''}${isEntering ? ' is-entering' : ''}${isSwitching ? ' is-switching' : ''}`}>
             <LoginBackground />
 
             <div className="login-brand">
@@ -387,12 +399,12 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
                         <button
                             type="button"
                             className="login-signup-link"
-                            onClick={() => {
+                            onClick={() => switchWithFade(() => {
                                 setUseRecoveryCode((prev) => !prev)
                                 setOtpCode('')
                                 setOtpInvalid(false)
                                 setError('')
-                            }}
+                            })}
                             disabled={state !== 'idle'}
                         >
                             {useRecoveryCode ? '인증 번호로 입력' : '휴대폰이 없나요? 복구 코드 사용'}
@@ -401,7 +413,7 @@ export default function LoginPage({ onLoginSuccess, onNavigateToSignup }: Props)
                         <button
                             type="button"
                             className="login-signup-link"
-                            onClick={() => resetToPasswordStep()}
+                            onClick={() => switchWithFade(() => resetToPasswordStep())}
                             disabled={state !== 'idle'}
                         >
                             처음으로

@@ -1,5 +1,5 @@
 .modal-v2-box.totp-modal {
-    width: 340px;
+    width: 400px;
     max-height: 85vh;
     display: flex;
     flex-direction: column;
@@ -17,6 +17,10 @@
     color: #94a3b8;
     font-size: 13px;
     line-height: 1.5;
+}
+
+.totp__desc--center {
+    text-align: center;
 }
 
 .totp__on {
@@ -43,7 +47,7 @@
     color: #e2e8f0;
     font-size: 13px;
     letter-spacing: .5px;
-    word-break: break-all;
+    white-space: nowrap;
 }
 
 .totp__input {
@@ -66,7 +70,8 @@
 .totp__codes {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px 12px;
+    justify-items: center;
+    gap: 8px 12px;
     margin: 0;
     padding: 12px;
     list-style: none;
@@ -78,6 +83,7 @@
 .totp__codes code {
     color: #e2e8f0;
     font-size: 13px;
+    letter-spacing: .5px;
 }
 
 .totp__actions {
@@ -123,6 +129,8 @@
 }
 
 .totp__link {
+    flex-shrink: 0;
+    white-space: nowrap;
     background: none;
     border: none;
     padding: 0;
@@ -146,9 +154,40 @@
     font-size: 13px;
 }
 
+.totp__check--center {
+    justify-content: center;
+}
+
+/* 오류 문구: 0fr ↔ 1fr 로 높이가 부드럽게 바뀜, 숨김일 때는 flex gap 만큼 당겨 빈틈이 생기지 않게 */
+.totp__error-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    margin-top: -12px;
+    transition:
+            grid-template-rows .35s cubic-bezier(.65, 0, .35, 1),
+            margin-top .35s cubic-bezier(.65, 0, .35, 1);
+}
+
+.totp__error-wrap[data-visible="true"] {
+    grid-template-rows: 1fr;
+    margin-top: 0;
+}
+
+.totp__error-wrap__inner {
+    overflow: hidden;
+    min-height: 0;
+}
+
 .totp__error {
     margin: 0;
     color: #f87171;
     font-size: 13px;
     text-align: center;
+    white-space: pre-line;
+}
+
+/* 버튼을 누른 뒤 남는 포커스 테두리를 없앰 (전역 button:focus 스타일) */
+.totp button:focus,
+.totp button:focus-visible {
+    outline: none;
 }

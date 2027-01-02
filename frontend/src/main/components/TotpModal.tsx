@@ -34,9 +34,27 @@ function qrDataUrl(text: string): string {
     return qr.createDataURL(4, 2);
 }
 
+// 문구는 서버가 정함 (줄바꿈 포함), 서버 문구가 없을 때만 기본 문구
 function errorMessage(err: unknown, fallback: string): string {
     const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
     return message ?? fallback;
+}
+
+// 오류 문구: 나타날 때 창이 부드럽게 늘어나고 사라질 때 줄어듦 (로그인 화면과 같은 방식)
+//  사라질 때도 줄어드는 동안 마지막 문구를 그대로 보여 줌
+function ErrorSlot({ message }: { message: string }) {
+    const [shown, setShown] = useState(message);
+    if (message && message !== shown) {
+        setShown(message);
+    }
+
+    return (
+        <div className="totp__error-wrap" data-visible={message ? "true" : "false"}>
+            <div className="totp__error-wrap__inner">
+                <p className="totp__error">{message || shown}</p>
+            </div>
+        </div>
+    );
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -197,10 +215,11 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
 
                 {view === "off" && (
                     <>
-                        <p className="totp__desc">
+                        <p className="totp__desc totp__desc--center">
                             로그인과 위험한 작업(계좌 초기화 등) 때 비밀번호에 더해
                             휴대폰 OTP 앱(Google Authenticator 등)의 6자리 번호를 확인합니다.
                         </p>
+                        <ErrorSlot message={errorMsg} />
                         <button type="button" className="totp__primary" onClick={handleStart} disabled={busy}>
                             등록 시작
                         </button>
@@ -226,6 +245,7 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
                             autoComplete="one-time-code"
                             disabled={busy}
                         />
+                        <ErrorSlot message={errorMsg} />
                         <button type="button" className="totp__primary" onClick={handleEnable} disabled={busy}>
                             켜기
                         </button>
@@ -234,7 +254,7 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
 
                 {view === "codes" && (
                     <>
-                        <p className="totp__desc">
+                        <p className="totp__desc totp__desc--center">
                             복구 코드입니다. 휴대폰이 없을 때 인증 번호 대신 쓸 수 있고, 각 코드는 한 번만 쓸 수 있습니다.
                         </p>
                         <ul className="totp__codes">
@@ -246,11 +266,12 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
                                 텍스트 파일로 저장
                             </button>
                         </div>
-                        <p className="totp__warning">이 창을 닫으면 복구 코드를 다시 볼 수 없습니다.</p>
-                        <label className="totp__check">
+                        <p className="totp__warning totp__desc--center">이 창을 닫으면 복구 코드를 다시 볼 수 없습니다.</p>
+                        <label className="totp__check totp__check--center">
                             <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
                             안전한 곳에 저장했습니다
                         </label>
+                        <ErrorSlot message={errorMsg} />
                         <button
                             type="button"
                             className="totp__primary"
@@ -277,6 +298,7 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
                             autoComplete="one-time-code"
                             disabled={busy}
                         />
+                        <ErrorSlot message={errorMsg} />
                         <div className="totp__actions">
                             <button type="button" className="totp__secondary" onClick={handleRegenerate} disabled={busy}>
                                 복구 코드 재발급
@@ -288,7 +310,6 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
                     </>
                 )}
 
-                {errorMsg && <p className="totp__error">{errorMsg}</p>}
             </div>
         </ModalV2>
     );
