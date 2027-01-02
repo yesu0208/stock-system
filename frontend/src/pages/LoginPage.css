@@ -28,6 +28,13 @@
     pointer-events: none;
 }
 
+/* 같은 화면 안의 단계 전환: 전환 없이 바로 어두워진 뒤, 클래스를 빼면 .5s 동안 밝아짐 (처음 들어올 때와 같은 효과) */
+.login-wrapper.is-switching {
+    opacity: 0;
+    filter: blur(6px);
+    transition: none;
+}
+
 .login-box {
     position: relative;
     z-index: 1;
@@ -108,6 +115,7 @@
     color: #f87171;
     font-size: 13px;
     text-align: center;
+    white-space: pre-line;
 }
 
 .login-error-wrap {

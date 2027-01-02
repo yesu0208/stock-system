@@ -58,6 +58,8 @@ vi .env
 - `DB_USER`는 `root`를 사용할 수 없습니다 (MySQL 이미지 제약).
 - `REDIS_HOST=redis`, `REDIS_PORT=6379`
 - stock A/B는 서로 다른 증권사 API 키를 사용합니다 (`APP_KEY` / `APP_KEY_B`).
+- `TOTP_ENC_KEY`는 `openssl rand -base64 32`로 한 번 만들어 넣습니다. 없으면 bff가 뜨지 않습니다.
+  DB 백업과 따로 안전한 곳에 보관하고 바꾸지 않습니다 (잃어버리거나 바꾸면 모든 사용자가 2단계 인증을 다시 등록해야 함).
 
 ### 3. 실행
 ```bash
@@ -127,6 +129,7 @@ docker compose exec mysql mysql -uroot -p   # DB 접속
 | MySQL 기동 실패 (`MYSQL_USER` 관련) | `.env`의 `DB_USER`가 `root` |
 | `Schema-validation` 에러로 서버 기동 실패 | 엔티티 변경 후 마이그레이션 누락. `V<n>__...sql` 추가 |
 | `Migration checksum mismatch` | 적용된 마이그레이션 파일이 수정됨. 원래 내용으로 되돌림 |
+| bff 기동 실패 `TOTP_ENC_KEY` (`auth.totp.encryption-key`) | `.env`에 키가 없거나 32바이트 base64가 아님. `openssl rand -base64 32` 값으로 설정 |
 | 프로필 이미지 업로드 `413` | nginx `client_max_body_size` 확인 (5MB) |
 | `init-db.sh: bad interpreter` | CRLF 줄바꿈. `.gitattributes`로 LF 고정됨 (`sed -i 's/\r$//'`) |
 

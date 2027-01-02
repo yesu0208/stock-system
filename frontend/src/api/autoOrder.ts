@@ -11,7 +11,9 @@ export interface PlaceAutoOrderRequest {
     leverageRatio: LeverageRatio | null
 }
 
-export async function placeAutoOrder(req: PlaceAutoOrderRequest): Promise<AutoOrderResponse> {
-    const res = await api.post<AutoOrderResponse>('/auto-orders', req)
+/** requestId: 화면이 정한 요청 ID (같은 값으로 다시 보내면 서버가 처음 응답을 돌려줌) */
+export async function placeAutoOrder(req: PlaceAutoOrderRequest, requestId?: string): Promise<AutoOrderResponse> {
+    const headers = requestId ? { 'Idempotency-Key': requestId } : undefined
+    const res = await api.post<AutoOrderResponse>('/auto-orders', req, { headers })
     return res.data
 }

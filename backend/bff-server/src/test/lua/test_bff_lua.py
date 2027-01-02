@@ -1,5 +1,5 @@
 """
-bff-server Lua 스크립트 실제 Redis 검증 (토큰 버킷, 로그인 실패 잠금)
+bff-server Lua 스크립트 실제 Redis 검증 (토큰 버킷, 로그인 실패 잠금, OTP 번호 재사용 거부)
 
 스크립트 파일(src/main/resources/redis/*.lua)을 그대로 실제 Redis 로 실행한다
 (Java 단위 테스트는 RedisTemplate 을 mock 하므로 스크립트 자체는 검증하지 못함).
@@ -19,6 +19,7 @@ import redis
 RESOURCES = pathlib.Path(__file__).resolve().parents[2] / "main/resources/redis"
 TOKEN_BUCKET = (RESOURCES / "token-bucket.lua").read_text(encoding="utf-8")
 LOGIN_FAILURE = (RESOURCES / "login-failure.lua").read_text(encoding="utf-8")
+TOTP_ACCEPT_STEP = (RESOURCES / "totp-accept-step.lua").read_text(encoding="utf-8")
 
 
 @pytest.fixture()
@@ -88,3 +89,35 @@ def test_login_failure_key_always_has_ttl(r):
     for _ in range(7):
         fail(r)
     assert r.pttl("auth:login-fail:u1") > 0   # 만료 없는 키가 남지 않음 (영구 잠금 방지)
+
+
+# ---------------------------------------------------------------- OTP 번호 재사용 거부
+
+def accept(r, step, key="totp:last:u1", ttl_ms=120000):
+    return r.eval(TOTP_ACCEPT_STEP, 1, key, str(step), str(ttl_ms))
+
+
+def test_totp_step_accepted_once(r):
+    assert accept(r, 100) == 1
+    assert accept(r, 100) == 0   # 같은 번호(같은 시간 단계) 재사용
+    assert r.get("totp:last:u1") == "100"
+
+
+def test_totp_older_step_rejected_after_newer(r):
+    assert accept(r, 101) == 1
+    assert accept(r, 100) == 0   # 이미 다음 구간 번호를 썼으면 이전 구간 번호도 거부
+    assert accept(r, 102) == 1
+    assert r.get("totp:last:u1") == "102"
+
+
+def test_totp_step_key_has_ttl_and_is_per_user(r):
+    assert accept(r, 100, key="totp:last:a") == 1
+    assert accept(r, 100, key="totp:last:b") == 1
+    assert 0 < r.pttl("totp:last:a") <= 120000
+
+
+def test_totp_login_failure_script_reused_for_totp_key(r):
+    for _ in range(5):
+        fail(r, key="totp:fail:u1")
+    assert r.get("totp:fail:u1") == "5"
+    assert r.pttl("totp:fail:u1") > 0

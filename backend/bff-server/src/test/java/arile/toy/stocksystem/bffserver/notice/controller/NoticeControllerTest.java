@@ -12,6 +12,7 @@ import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
+import arile.toy.stocksystem.bffserver.security.stepup.StepUpService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,7 @@ class NoticeControllersTest {
     private MockMvc mockMvc;
 
     @MockitoBean private NoticeService noticeService;
+    @MockitoBean private StepUpService stepUpService;   // 위험한 작업의 추가 인증 (StepUpInterceptor)
     @MockitoBean private JwtService jwtService;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;

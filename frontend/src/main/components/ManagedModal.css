@@ -87,6 +87,8 @@
 .managed-modal__user-row:focus-visible,
 .managed-modal__back:focus,
 .managed-modal__back:focus-visible,
+.managed-modal__totp-reset:focus,
+.managed-modal__totp-reset:focus-visible,
 .managed-modal__refresh:focus,
 .managed-modal__refresh:focus-visible,
 .managed-modal__action:focus,
@@ -118,6 +120,7 @@
 }
 
 .managed-modal__refresh,
+.managed-modal__totp-reset,
 .managed-modal__back {
     background: transparent;
     border: none;
@@ -140,6 +143,26 @@
     color: #a5b4fc;
 }
 
+/* 2단계 인증 상태: 사용 중이면 초록 */
+.managed-modal__totp-status {
+    color: #64748b;
+    font-size: 12px;
+}
+
+.managed-modal__totp-status.on {
+    color: #4ade80;
+}
+
+/* 되돌릴 수 없는 작업이라 빨간 글자 */
+.managed-modal__totp-reset {
+    color: #f87171;
+}
+
+.managed-modal__totp-reset:hover:not(:disabled) {
+    color: #fca5a5;
+}
+
+.managed-modal__totp-reset:disabled,
 .managed-modal__refresh:disabled {
     opacity: 0.4;
     cursor: default;

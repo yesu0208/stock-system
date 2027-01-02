@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 계좌 초기화
+ * 계좌 초기화 (되돌릴 수 없어 둘 다 추가 인증 필요, StepUpInterceptor)
  *  POST /api/v1/account/reset                       본인 계좌
  *  POST /api/v1/admin/users/{username}/account-reset 관리자 (ROLE_ADMIN, 접근 기록 AdminAuditInterceptor)
  */

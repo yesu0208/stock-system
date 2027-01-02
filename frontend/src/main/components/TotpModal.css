@@ -1,0 +1,193 @@
+.modal-v2-box.totp-modal {
+    width: 400px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.totp {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+}
+
+.totp__desc {
+    margin: 0;
+    color: #94a3b8;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.totp__desc--center {
+    text-align: center;
+}
+
+.totp__on {
+    color: #4ade80;
+}
+
+.totp__qr {
+    align-self: center;
+    width: 180px;
+    height: 180px;
+    image-rendering: pixelated;
+    background: white;
+    border-radius: 8px;
+}
+
+.totp__secret-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.totp__secret {
+    color: #e2e8f0;
+    font-size: 13px;
+    letter-spacing: .5px;
+    white-space: nowrap;
+}
+
+.totp__input {
+    box-sizing: border-box;
+    height: 38px;
+    padding: 0 12px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    color: white;
+    font-size: 14px;
+    letter-spacing: 1px;
+    outline: none;
+}
+
+.totp__input:focus {
+    border-color: #61dafb;
+}
+
+.totp__codes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    justify-items: center;
+    gap: 8px 12px;
+    margin: 0;
+    padding: 12px;
+    list-style: none;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 8px;
+}
+
+.totp__codes code {
+    color: #e2e8f0;
+    font-size: 13px;
+    letter-spacing: .5px;
+}
+
+.totp__actions {
+    display: flex;
+    gap: 8px;
+}
+
+.totp__actions > button {
+    flex: 1;
+}
+
+.totp__primary,
+.totp__secondary,
+.totp__danger {
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.totp__primary {
+    background: #61dafb;
+    color: #0f172a;
+}
+
+.totp__secondary {
+    background: #334155;
+    color: #e2e8f0;
+}
+
+.totp__danger {
+    background: #7f1d1d;
+    color: #fecaca;
+}
+
+.totp__primary:disabled,
+.totp__secondary:disabled,
+.totp__danger:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.totp__link {
+    flex-shrink: 0;
+    white-space: nowrap;
+    background: none;
+    border: none;
+    padding: 0;
+    color: #61dafb;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.totp__warning {
+    margin: 0;
+    color: #fbbf24;
+    font-size: 12px;
+}
+
+.totp__check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #e2e8f0;
+    font-size: 13px;
+}
+
+.totp__check--center {
+    justify-content: center;
+}
+
+/* 오류 문구: 0fr ↔ 1fr 로 높이가 부드럽게 바뀜, 숨김일 때는 flex gap 만큼 당겨 빈틈이 생기지 않게 */
+.totp__error-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    margin-top: -12px;
+    transition:
+            grid-template-rows .35s cubic-bezier(.65, 0, .35, 1),
+            margin-top .35s cubic-bezier(.65, 0, .35, 1);
+}
+
+.totp__error-wrap[data-visible="true"] {
+    grid-template-rows: 1fr;
+    margin-top: 0;
+}
+
+.totp__error-wrap__inner {
+    overflow: hidden;
+    min-height: 0;
+}
+
+.totp__error {
+    margin: 0;
+    color: #f87171;
+    font-size: 13px;
+    text-align: center;
+    white-space: pre-line;
+}
+
+/* 버튼을 누른 뒤 남는 포커스 테두리를 없앰 (전역 button:focus 스타일) */
+.totp button:focus,
+.totp button:focus-visible {
+    outline: none;
+}

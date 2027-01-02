@@ -21,6 +21,7 @@ import { PendingOrderProvider } from './main/context/PendingOrderContext'
 import { MarketPhaseProvider } from './main/context/MarketPhaseContext'
 import MarketEventsListener from './main/components/MarketEventsListener'
 import LeverageEventsListener from './main/components/LeverageEventsListener'
+import StepUpModal from './main/components/StepUpModal'
 
 /**
  * RealtimeProvider / MarketDataProvider를 isLoggedIn 분기
@@ -52,6 +53,7 @@ export default function App() {
                             <UserProvider>
                                 <MarketEventsListener />
                                 <LeverageEventsListener />
+                                <StepUpModal />
                                 <StockProvider>
                                     <StockRealtimeProvider>
                                         <OrderPriceProvider>

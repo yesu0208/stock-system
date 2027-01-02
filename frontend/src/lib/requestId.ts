@@ -1,9 +1,9 @@
 /**
- * 주문 요청 ID (FIX ClOrdID 와 같은 역할)
- * 같은 주문을 다시 보내도(네트워크 재시도·응답 유실 후 재클릭) 서버에서 주문이 하나만 생기게 한다.
- * crypto.randomUUID 는 HTTPS(보안 컨텍스트)에서만 있으므로, 없으면 getRandomValues 로 만든다.
+ * 요청 ID: 같은 변경 요청을 다시 보내도(네트워크 재시도·응답 유실 후 재클릭·토큰 재발급 뒤 재전송) 서버가 한 번만 처리하게 한다.
+ *  - Idempotency-Key 헤더와 주문 요청 ID(clientOrderId, FIX ClOrdID 와 같은 역할)에 쓴다.
+ *  - crypto.randomUUID 는 HTTPS(보안 컨텍스트)·localhost 에서만 있으므로, 없으면 getRandomValues 로 만든다.
  */
-export function newClientOrderId(): string {
+export function newRequestId(): string {
     const c: Crypto | undefined = typeof crypto !== 'undefined' ? crypto : undefined
     if (c && typeof c.randomUUID === 'function') {
         return c.randomUUID()

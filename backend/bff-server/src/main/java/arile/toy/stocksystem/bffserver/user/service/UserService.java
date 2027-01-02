@@ -1,6 +1,8 @@
 package arile.toy.stocksystem.bffserver.user.service;
 
 import arile.toy.stocksystem.bffserver.common.tx.AfterCommit;
+import arile.toy.stocksystem.bffserver.exception.ClientErrorException;
+import arile.toy.stocksystem.bffserver.exception.totp.TotpLockedException;
 import arile.toy.stocksystem.bffserver.exception.user.NicknameAlreadyExistsException;
 import arile.toy.stocksystem.bffserver.exception.user.PasswordMismatchException;
 import arile.toy.stocksystem.bffserver.exception.user.UserAlreadyExistsException;
@@ -10,6 +12,8 @@ import arile.toy.stocksystem.bffserver.security.repository.RefreshTokenRepositor
 import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.LoginAttemptService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
+import arile.toy.stocksystem.bffserver.security.totp.LoginOtpTicketStore;
+import arile.toy.stocksystem.bffserver.security.totp.TotpService;
 import arile.toy.stocksystem.bffserver.stomp.session.WebSocketSessionRevocationBroadcaster;
 import arile.toy.stocksystem.bffserver.user.dto.*;
 import arile.toy.stocksystem.bffserver.user.entity.UserEntity;
@@ -21,6 +25,7 @@ import arile.toy.stocksystem.bffserver.user.storage.ProfileImageStorage;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -47,6 +52,8 @@ public class UserService implements UserDetailsService {
     private final LoginAttemptService loginAttemptService;   // 로그인 실패 잠금
     private final RefreshTokenCookieWriter refreshTokenCookieWriter;
     private final WebSocketSessionRevocationBroadcaster sessionRevocationBroadcaster;   // 토큰 폐기 시 모든 인스턴스의 연결 끊기
+    private final TotpService totpService;
+    private final LoginOtpTicketStore loginOtpTicketStore;
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UserNotFoundException {
@@ -103,10 +110,42 @@ public class UserService implements UserDetailsService {
         }
         loginAttemptService.reset(username);
 
+        // 2단계 인증을 쓰면 토큰 대신 확인표만 주고, OTP 번호까지 맞아야 토큰을 발급 (authenticateWithOtp)
+        if (totpService.isEnabled(username)) {
+            return UserAuthenticationResponse.otpRequired(loginOtpTicketStore.issue(username));
+        }
+        return issueTokens(userEntity, response);
+    }
+
+    /**
+     * 로그인 2단계: 비밀번호를 통과한 확인표 + OTP 번호(또는 복구 코드)
+     *  - 확인표가 없거나 5분이 지났으면 410 (처음부터 다시 로그인)
+     *  - 번호가 틀리면 400 (확인표는 남겨 다시 입력 가능), 5번 틀려 잠기면 확인표를 지우고 429
+     */
+    public UserAuthenticationResponse authenticateWithOtp(OtpLoginRequest request, HttpServletResponse response) {
+        String username = loginOtpTicketStore.find(request.otpTicket())
+                .orElseThrow(() -> new ClientErrorException(HttpStatus.GONE, "로그인 확인 시간이 지났습니다.\n처음부터 다시 로그인해 주세요."));
+        try {
+            totpService.verifyCodeOrRecovery(username, request.code());
+        } catch (TotpLockedException e) {
+            loginOtpTicketStore.delete(request.otpTicket());
+            throw e;
+        }
+        loginOtpTicketStore.delete(request.otpTicket());
+        return issueTokens(getUserEntityByUsername(username), response);
+    }
+
+    private UserAuthenticationResponse issueTokens(UserEntity userEntity, HttpServletResponse response) {
         var accessToken = jwtService.generateAccessToken(userEntity);
         issueRefreshToken(userEntity, response);
-
         return new UserAuthenticationResponse(accessToken);
+    }
+
+    /** 비밀번호가 맞는지만 확인 (추가 인증), 없는 사용자면 false */
+    public boolean matchesPassword(String username, String rawPassword) {
+        return userRepository.findByUsername(username)
+                .map(user -> bCryptPasswordEncoder.matches(rawPassword, user.getPassword()))
+                .orElse(false);
     }
 
     /**
@@ -138,15 +177,24 @@ public class UserService implements UserDetailsService {
         userEntity.changePassword(bCryptPasswordEncoder.encode(request.newPassword()));
 
         // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게 (커밋 후)
-        //  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 모든 인스턴스에서 끊음(재연결 때 다시 확인)
+        revokeAllSessions(username, "password changed");
+
+        return UserDto.fromEntity(userEntity);
+    }
+
+    /**
+     * 이 사용자의 모든 세션을 끊음 (트랜잭션 안에서 부르면 커밋 뒤에)
+     *  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 모든 인스턴스에서 끊음(재연결 때 다시 확인)
+     * @param reason 로그에 남길 이유 (비밀번호 변경, 리프레시 토큰 재사용 등)
+     */
+    public void revokeAllSessions(String username, String reason) {
         Instant revokedAt = Instant.now();
         AfterCommit.run("revoke tokens " + username, () -> {
             tokenRevocationService.revokeTokensIssuedBefore(username, revokedAt);
             refreshTokenRepository.deleteAllByUsername(username);
             sessionRevocationBroadcaster.broadcast(username);
+            log.info("Revoked all sessions. username={}, reason={}", username, reason);
         });
-
-        return UserDto.fromEntity(userEntity);
     }
 
     @Transactional

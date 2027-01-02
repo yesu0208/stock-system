@@ -188,8 +188,57 @@ class OrderControllerTest {
         OrderController controller =
                 new OrderController(orderIngressService, bffServerMarketPhaseRegistry, leverageAccessValidator, preTradeGuard);
 
-        assertThat(controller.order(REQUEST, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(controller.order(REQUEST, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         verifyNoInteractions(orderIngressService);
+    }
+
+    @Test
+    @DisplayName("Idempotency-Key 만 보내면 그 값을 주문 요청 ID 로 써서 접수한다")
+    void order_idempotencyKeyBecomesClientOrderId() throws Exception {
+        mockMvc.perform(post(URL).with(user("user1")).header("Idempotency-Key", "key-12345678")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isOk());
+
+        verify(orderIngressService).receive("user1", REQUEST.withClientOrderId("key-12345678"));
+    }
+
+    @Test
+    @DisplayName("본문의 주문 요청 ID 와 Idempotency-Key 가 같으면 그 값으로 접수한다")
+    void order_sameClientOrderIdAndIdempotencyKey() throws Exception {
+        mockMvc.perform(post(URL).with(user("user1")).header("Idempotency-Key", "key-12345678")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"stockCode": "005930", "orderType": "BUY", "orderPrice": 70000, "orderQuantity": 10,
+                         "clientOrderId": "key-12345678"}
+                        """))
+                .andExpect(status().isOk());
+
+        verify(orderIngressService).receive("user1", REQUEST.withClientOrderId("key-12345678"));
+    }
+
+    @Test
+    @DisplayName("본문의 주문 요청 ID 와 Idempotency-Key 가 다르면 다른 확인 전에 400 을 돌려주고 주문을 보내지 않는다")
+    void order_clientOrderIdMismatch() throws Exception {
+        mockMvc.perform(post(URL).with(user("user1")).header("Idempotency-Key", "key-12345678")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"stockCode": "005930", "orderType": "BUY", "orderPrice": 70000, "orderQuantity": 10,
+                         "clientOrderId": "other-12345678"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("주문 요청 ID 와 Idempotency-Key 가 다릅니다."));
+
+        verifyNoInteractions(bffServerMarketPhaseRegistry, leverageAccessValidator, preTradeGuard, orderIngressService);
+    }
+
+    @Test
+    @DisplayName("Idempotency-Key 없이 본문에만 주문 요청 ID 가 있으면 본문 값으로 접수한다")
+    void order_clientOrderIdWithoutIdempotencyKey() throws Exception {
+        mockMvc.perform(post(URL).with(user("user1")).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"stockCode": "005930", "orderType": "BUY", "orderPrice": 70000, "orderQuantity": 10,
+                         "clientOrderId": "c-123"}
+                        """))
+                .andExpect(status().isOk());
+
+        verify(orderIngressService).receive("user1", REQUEST.withClientOrderId("c-123"));
     }
 
     @Test

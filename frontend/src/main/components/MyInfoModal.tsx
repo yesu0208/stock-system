@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import ModalV2 from "../../components/ModalV2";
 import RankBadge from "./RankBadge";
-import { FiUser, FiCalendar, FiEdit2, FiCheck, FiX, FiLoader, FiLock } from "react-icons/fi";
+import { FiUser, FiCalendar, FiEdit2, FiCheck, FiX, FiLoader, FiLock, FiShield } from "react-icons/fi";
 import { useUser } from "../context/UserContext";
 import { useMsg } from "../context/MsgContext";
 import { checkNicknameAPI } from "../../api/auth";
@@ -9,6 +9,8 @@ import { updateProfileImage, changeNickname, getRankHistory } from "../../api/us
 import type { RankHistoryItem } from "../../types/rank";
 import Tooltip from "../../tooltip/Tooltip";
 import PasswordModifyModal from "./PasswordModifyModal";
+import TotpModal from "./TotpModal";
+import { getTotpStatus } from "../../api/totp";
 import { resolveProfileImageUrl, DEFAULT_AVATAR } from "../../utils/image";
 import "./MyInfoModal.css";
 import Spinner from "../../components/Spinner";
@@ -77,6 +79,14 @@ export default function MyInfoModal({ open, onClose }: Props) {
     const { success, error } = useMsg();
 
     const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+    const [isTotpModalOpen, setIsTotpModalOpen] = useState(false);
+    const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
+
+    const loadTotpStatus = useCallback(() => {
+        getTotpStatus()
+            .then((status) => setTotpEnabled(status.enabled))
+            .catch(() => setTotpEnabled(null));
+    }, []);
 
     const [history, setHistory] = useState<RankHistoryItem[]>([]);
     const [hasNext, setHasNext] = useState(true);
@@ -159,7 +169,8 @@ export default function MyInfoModal({ open, onClose }: Props) {
         setNicknameAvailability("idle");
 
         loadHistory(1);
-    }, [open, loadHistory]);
+        loadTotpStatus();
+    }, [open, loadHistory, loadTotpStatus]);
 
     useEffect(() => {
         if (!user?.rank || !open) return;
@@ -409,6 +420,24 @@ export default function MyInfoModal({ open, onClose }: Props) {
                                     </Tooltip>
                                 </div>
                             </div>
+
+                            <div className="profile-line">
+                                <div className="profile-circle">
+                                    <FiShield />
+                                </div>
+                                <span className="profile-text">
+                                    2단계 인증{totpEnabled == null ? "" : totpEnabled ? " · 사용 중" : " · 사용 안 함"}
+                                </span>
+                                <Tooltip text="2단계 인증 설정" placement="top">
+                                    <button
+                                        type="button"
+                                        className="nickname-edit-btn"
+                                        onClick={() => setIsTotpModalOpen(true)}
+                                    >
+                                        <FiEdit2 />
+                                    </button>
+                                </Tooltip>
+                            </div>
                         </div>
                     </div>
 
@@ -491,6 +520,12 @@ export default function MyInfoModal({ open, onClose }: Props) {
             <PasswordModifyModal
                 open={isPasswordModalOpen}
                 onClose={() => setIsPasswordModalOpen(false)}
+            />
+
+            <TotpModal
+                open={isTotpModalOpen}
+                onClose={() => setIsTotpModalOpen(false)}
+                onChanged={loadTotpStatus}
             />
         </>
     );

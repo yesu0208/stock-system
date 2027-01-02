@@ -23,6 +23,12 @@ public record OrderRequest(
         this(stockCode, orderType, orderPrice, orderQuantity, leverageRatio, orderExecutionType, null);
     }
 
+    /** clientOrderId 만 바꾼 사본 */
+    public OrderRequest withClientOrderId(String clientOrderId) {
+        return new OrderRequest(stockCode, orderType, orderPrice, orderQuantity,
+                leverageRatio, orderExecutionType, clientOrderId);
+    }
+
     /** leverageRatio가 null이면 spot으로 간주 */
     public LeverageRatio leverageRatioOrDefault() {
         return leverageRatio == null ? LeverageRatio.SPOT : leverageRatio;

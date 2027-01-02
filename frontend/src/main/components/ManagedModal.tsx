@@ -3,8 +3,10 @@ import ModalV2 from '../../components/ModalV2'
 import {
     getAllUsersAdmin, getUserAccountAdmin,
     getUserOrdersAdmin, getUserAutoOrdersAdmin, getUserOtocosAdmin,
-    getUserTrailingStopsAdmin, getUserAlertsAdmin,
+    getUserTrailingStopsAdmin, getUserAlertsAdmin, getUserTotpAdmin, resetUserTotpAdmin,
 } from '../../api/admin'
+import type { TotpStatus } from '../../api/totp'
+import { useMsg } from '../context/MsgContext'
 import RankBadge from './RankBadge'
 import HolidayModal from './HolidayModal'
 import { AccountSummary, HoldingsTable, LeverageTable } from './AccountSections'
@@ -59,9 +61,13 @@ export default function ManagedModal({ open, onClose }: Props) {
     const [otocos, setOtocos] = useState<OtocoResponseMessage[]>([])
     const [trailingStops, setTrailingStops] = useState<TrailingStopResponseMessage[]>([])
     const [alerts, setAlerts] = useState<AlertResponseMessage[]>([])
+    const [totpStatus, setTotpStatus] = useState<TotpStatus | null>(null)
 
     const [loading, setLoading] = useState(false)
     const [holidayOpen, setHolidayOpen] = useState(false)
+    const [totpResetting, setTotpResetting] = useState(false)
+
+    const { success, error } = useMsg()
 
     useEffect(() => {
         if (!open) return
@@ -72,13 +78,14 @@ export default function ManagedModal({ open, onClose }: Props) {
     const loadUserDetail = async (user: UserDto) => {
         setLoading(true)
         try {
-            const [acc, ord, auto, otoco, trailing, alertList] = await Promise.all([
+            const [acc, ord, auto, otoco, trailing, alertList, totp] = await Promise.all([
                 getUserAccountAdmin(user.username).catch(() => null),
                 getUserOrdersAdmin(user.username).catch(() => []),
                 getUserAutoOrdersAdmin(user.username).catch(() => []),
                 getUserOtocosAdmin(user.username).catch(() => []),
                 getUserTrailingStopsAdmin(user.username).catch(() => []),
                 getUserAlertsAdmin(user.username).catch(() => []),
+                getUserTotpAdmin(user.username).catch(() => null),
             ])
             setAccount(acc)
             setOrders(ord)
@@ -86,6 +93,7 @@ export default function ManagedModal({ open, onClose }: Props) {
             setOtocos(otoco)
             setTrailingStops(trailing)
             setAlerts(alertList)
+            setTotpStatus(totp)
         } finally {
             setLoading(false)
         }
@@ -93,6 +101,7 @@ export default function ManagedModal({ open, onClose }: Props) {
 
     const openUser = (user: UserDto) => {
         setSelectedUser(user)
+        setTotpStatus(null)
         setDetailTab('OVERVIEW')
         loadUserDetail(user)
     }
@@ -100,6 +109,32 @@ export default function ManagedModal({ open, onClose }: Props) {
     const refreshUser = () => {
         if (!selectedUser || loading) return
         loadUserDetail(selectedUser)
+    }
+
+    // 휴대폰과 복구 코드를 모두 잃은 사용자의 2단계 인증을 해제 (본인 확인 창이 먼저 뜰 수 있음)
+    const resetTotp = async () => {
+        if (!selectedUser || totpResetting) return
+        const ok = window.confirm(
+            `${selectedUser.nickname}(${selectedUser.username})의 2단계 인증을 해제할까요?\n\n` +
+            "· 사용자의 모든 로그인이 끊어집니다\n" +
+            "· 사용자는 비밀번호로 로그인한 뒤 2단계 인증을 다시 등록해야 합니다\n\n" +
+            "휴대폰과 복구 코드를 모두 잃어버린 사용자인지 확인한 뒤에만 해제하세요."
+        )
+        if (!ok) return
+        setTotpResetting(true)
+        try {
+            await resetUserTotpAdmin(selectedUser.username)
+            setTotpStatus({ enabled: false, recoveryCodesLeft: 0 })
+            success('2단계 인증을 해제했습니다.')
+        } catch (e: unknown) {
+            const response = (e as { response?: { status?: number; data?: { message?: string } } }).response
+            if (response?.status === 409) {
+                setTotpStatus({ enabled: false, recoveryCodesLeft: 0 })   // 그사이 사용자가 직접 끔
+            }
+            error(response?.data?.message ?? '2단계 인증 해제에 실패했습니다.')
+        } finally {
+            setTotpResetting(false)
+        }
     }
 
     return (
@@ -145,6 +180,13 @@ export default function ManagedModal({ open, onClose }: Props) {
                                     <span className="managed-modal__user-id">({selectedUser.username})</span>
                                 </h4>
                                 {selectedUser.rank && <RankBadge rank={selectedUser.rank} size={18} />}
+                                {totpStatus && (
+                                    <span className={`managed-modal__totp-status${totpStatus.enabled ? ' on' : ''}`}>
+                                        {totpStatus.enabled
+                                            ? `2단계 인증 사용 중 · 복구 코드 ${totpStatus.recoveryCodesLeft}개`
+                                            : '2단계 인증 사용 안 함'}
+                                    </span>
+                                )}
                                 <button
                                     onClick={refreshUser}
                                     disabled={loading}
@@ -152,6 +194,15 @@ export default function ManagedModal({ open, onClose }: Props) {
                                 >
                                     ↻ 새로고침
                                 </button>
+                                {totpStatus?.enabled && (
+                                    <button
+                                        onClick={resetTotp}
+                                        disabled={totpResetting}
+                                        className="managed-modal__totp-reset"
+                                    >
+                                        2단계 인증 해제
+                                    </button>
+                                )}
                                 <button
                                     onClick={() => setSelectedUser(null)}
                                     className="managed-modal__back"

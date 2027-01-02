@@ -31,10 +31,17 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import arile.toy.stocksystem.bffserver.exception.ClientErrorException;
+import arile.toy.stocksystem.bffserver.exception.totp.TotpCodeMismatchException;
+import arile.toy.stocksystem.bffserver.exception.totp.TotpLockedException;
+import arile.toy.stocksystem.bffserver.security.totp.LoginOtpTicketStore;
+import arile.toy.stocksystem.bffserver.security.totp.TotpService;
+import arile.toy.stocksystem.bffserver.user.dto.OtpLoginRequest;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -73,6 +80,8 @@ class UserServiceTest {
     @Mock private TokenRevocationService tokenRevocationService;
     @Mock private LoginAttemptService loginAttemptService;
     @Mock private WebSocketSessionRevocationBroadcaster sessionRevocationBroadcaster;
+    @Mock private TotpService totpService;
+    @Mock private LoginOtpTicketStore loginOtpTicketStore;
     @Spy
     private RefreshTokenCookieWriter refreshTokenCookieWriter =
             new RefreshTokenCookieWriter(false, "Strict");
@@ -319,6 +328,110 @@ class UserServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("matchesPassword: 비밀번호가 맞으면 true, 틀리거나 없는 사용자면 false")
+    void matchesPassword() {
+        givenUser();
+        given(bCryptPasswordEncoder.matches("password1!", "encoded-pw")).willReturn(true);
+        given(bCryptPasswordEncoder.matches("wrong", "encoded-pw")).willReturn(false);
+
+        assertThat(userService.matchesPassword(USERNAME, "password1!")).isTrue();
+        assertThat(userService.matchesPassword(USERNAME, "wrong")).isFalse();
+
+        given(userRepository.findByUsername("nobody")).willReturn(Optional.empty());
+        assertThat(userService.matchesPassword("nobody", "password1!")).isFalse();
+    }
+
+    // ===================== 로그인 2단계 (OTP) =====================
+
+    @Nested
+    @DisplayName("2단계 인증 로그인")
+    class OtpLogin {
+
+        private final UserLoginRequest request = new UserLoginRequest(USERNAME, "password1!");
+
+        private void givenTokens(UserEntity entity) {
+            given(jwtService.generateAccessToken(entity)).willReturn("access");
+            given(jwtService.generateRefreshToken(entity)).willReturn("refresh");
+            given(jwtService.getJtiFromRefreshToken("refresh")).willReturn("jti-1");
+            given(jwtService.getRefreshValidity()).willReturn(REFRESH_VALIDITY);
+        }
+
+        @Test
+        @DisplayName("2단계 인증을 쓰면 비밀번호가 맞아도 토큰 대신 확인표만 준다 (리프레시 쿠키 없음)")
+        void passwordOk_otpRequired() {
+            givenUser();
+            given(bCryptPasswordEncoder.matches("password1!", "encoded-pw")).willReturn(true);
+            given(totpService.isEnabled(USERNAME)).willReturn(true);
+            given(loginOtpTicketStore.issue(USERNAME)).willReturn("ticket-1");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            UserAuthenticationResponse result = userService.authenticate(request, response);
+
+            assertThat(result).isEqualTo(UserAuthenticationResponse.otpRequired("ticket-1"));
+            assertThat(result.accessToken()).isNull();
+            assertThat(response.getCookie("refreshToken")).isNull();
+            verifyNoInteractions(jwtService, refreshTokenRepository);
+            verify(loginAttemptService).reset(USERNAME);   // 비밀번호 실패 기록은 비밀번호 단계에서 지움
+        }
+
+        @Test
+        @DisplayName("확인표와 OTP 번호가 맞으면 확인표를 지우고 평소 로그인과 같이 토큰·쿠키를 발급한다")
+        void otpOk_issuesTokens() {
+            UserEntity entity = givenUser();
+            givenTokens(entity);
+            given(loginOtpTicketStore.find("ticket-1")).willReturn(Optional.of(USERNAME));
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            UserAuthenticationResponse result = userService.authenticateWithOtp(new OtpLoginRequest("ticket-1", "123456"), response);
+
+            assertThat(result).isEqualTo(new UserAuthenticationResponse("access"));
+            assertThat(response.getCookie("refreshToken").getValue()).isEqualTo("refresh");
+            verify(totpService).verifyCodeOrRecovery(USERNAME, "123456");
+            verify(loginOtpTicketStore).delete("ticket-1");
+            verify(refreshTokenRepository).save("jti-1", USERNAME, REFRESH_VALIDITY);
+        }
+
+        @Test
+        @DisplayName("번호가 틀리면 400 을 그대로 던지고 확인표는 남겨 다시 입력할 수 있게 한다")
+        void wrongCode_keepsTicket() {
+            given(loginOtpTicketStore.find("ticket-1")).willReturn(Optional.of(USERNAME));
+            willThrow(new TotpCodeMismatchException()).given(totpService).verifyCodeOrRecovery(USERNAME, "000000");
+
+            assertThatThrownBy(() -> userService.authenticateWithOtp(new OtpLoginRequest("ticket-1", "000000"), new MockHttpServletResponse()))
+                    .isInstanceOf(TotpCodeMismatchException.class);
+
+            verify(loginOtpTicketStore, never()).delete("ticket-1");
+            verifyNoInteractions(jwtService, refreshTokenRepository);
+        }
+
+        @Test
+        @DisplayName("5번 틀려 잠기면 확인표를 지우고 429 를 던진다 (처음부터 다시)")
+        void locked_deletesTicket() {
+            given(loginOtpTicketStore.find("ticket-1")).willReturn(Optional.of(USERNAME));
+            willThrow(new TotpLockedException()).given(totpService).verifyCodeOrRecovery(USERNAME, "000000");
+
+            assertThatThrownBy(() -> userService.authenticateWithOtp(new OtpLoginRequest("ticket-1", "000000"), new MockHttpServletResponse()))
+                    .isInstanceOf(TotpLockedException.class);
+
+            verify(loginOtpTicketStore).delete("ticket-1");
+            verifyNoInteractions(jwtService);
+        }
+
+        @Test
+        @DisplayName("확인표가 없거나 5분이 지났으면 410 (번호를 확인하지 않음)")
+        void expiredTicket_gone() {
+            given(loginOtpTicketStore.find("old-ticket")).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> userService.authenticateWithOtp(new OtpLoginRequest("old-ticket", "123456"), new MockHttpServletResponse()))
+                    .isInstanceOf(ClientErrorException.class)
+                    .hasMessage("로그인 확인 시간이 지났습니다.\n처음부터 다시 로그인해 주세요.")
+                    .extracting("status").isEqualTo(HttpStatus.GONE);
+
+            verifyNoInteractions(totpService, jwtService);
+        }
+    }
+
     // ===================== 정보 변경 =====================
 
     @Nested
@@ -336,6 +449,16 @@ class UserServiceTest {
 
             assertThat(entity.getPassword()).isEqualTo("encoded-new");
             // 이전에 발급된 토큰(다른 기기 포함)을 무효화: 액세스 토큰·리프레시 토큰·열린 WebSocket
+            verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
+            verify(refreshTokenRepository).deleteAllByUsername(USERNAME);
+            verify(sessionRevocationBroadcaster).broadcast(USERNAME);
+        }
+
+        @Test
+        @DisplayName("revokeAllSessions: 액세스 토큰·리프레시 토큰·열린 WebSocket 을 모두 끊는다")
+        void revokeAllSessions() {
+            userService.revokeAllSessions(USERNAME, "refresh token reuse");
+
             verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
             verify(refreshTokenRepository).deleteAllByUsername(USERNAME);
             verify(sessionRevocationBroadcaster).broadcast(USERNAME);

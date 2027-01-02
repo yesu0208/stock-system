@@ -140,6 +140,55 @@ class UserControllerTest {
         }
 
         @Test
+        @DisplayName("POST /users/authenticate: 2단계 인증 사용자는 토큰 없이 확인표만 받는다 (accessToken 필드 없음)")
+        void authenticate_otpRequired() throws Exception {
+            given(userService.authenticate(any(), any())).willReturn(UserAuthenticationResponse.otpRequired("ticket-1"));
+
+            mockMvc.perform(post(BASE + "/authenticate").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"username": "user1", "password": "password1!"}
+                            """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.otpRequired").value(true))
+                    .andExpect(jsonPath("$.otpTicket").value("ticket-1"))
+                    .andExpect(jsonPath("$.accessToken").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("POST /users/authenticate: 2단계 인증을 안 쓰면 응답 모양이 그대로 ({accessToken} 만)")
+        void authenticate_shapeUnchanged() throws Exception {
+            given(userService.authenticate(any(), any())).willReturn(new UserAuthenticationResponse("access"));
+
+            mockMvc.perform(post(BASE + "/authenticate").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"username": "user1", "password": "password1!"}
+                            """))
+                    .andExpect(jsonPath("$.otpRequired").doesNotExist())
+                    .andExpect(jsonPath("$.otpTicket").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("POST /users/authenticate/otp: 로그인 없이 부를 수 있고, 맞으면 액세스 토큰을 반환한다")
+        void authenticateWithOtp() throws Exception {
+            given(userService.authenticateWithOtp(any(), any())).willReturn(new UserAuthenticationResponse("access"));
+
+            mockMvc.perform(post(BASE + "/authenticate/otp").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"otpTicket": "ticket-1", "code": "123456"}
+                            """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.accessToken").value("access"));
+        }
+
+        @Test
+        @DisplayName("POST /users/authenticate/otp: 확인표나 번호가 비어 있으면 400")
+        void authenticateWithOtp_invalid() throws Exception {
+            mockMvc.perform(post(BASE + "/authenticate/otp").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"otpTicket": "", "code": "123456"}
+                            """))
+                    .andExpect(status().isBadRequest());
+
+            verifyNoInteractions(userService);
+        }
+
+        @Test
         @DisplayName("POST /users/authenticate: 비밀번호가 20자를 넘으면 400을 반환하고 인증하지 않는다")
         void authenticate_tooLongPassword() throws Exception {
             mockMvc.perform(post(BASE + "/authenticate").contentType(MediaType.APPLICATION_JSON).content("""

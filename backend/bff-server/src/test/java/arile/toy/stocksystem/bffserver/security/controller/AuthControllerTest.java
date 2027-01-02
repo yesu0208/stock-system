@@ -15,7 +15,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.userdetails.User;
@@ -23,6 +25,11 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
 
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
@@ -32,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -42,12 +50,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class, RefreshTokenCookieWriter.class})   // 실제 쿠키 생성기
+@Import({SecurityConfig.class, JwtAuthenticationEntryPoint.class, RefreshTokenCookieWriter.class,   // 실제 쿠키 생성기
+        AuthControllerTest.FixedClockConfig.class})
 @ActiveProfiles("test")
 class AuthControllerTest {
 
     private static final String URL = "/api/v1/auth/refresh";
     private static final long REFRESH_VALIDITY = 7L * 24 * 60 * 60 * 1000;
+    private static final Instant NOW = Instant.parse("2027-01-02T06:00:00Z");
+
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        Clock clock() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -105,7 +123,7 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("이미 폐기되었거나 로그아웃된 리프레시 토큰이면 401을 반환하고 새 토큰을 발급하지 않는다")
+    @DisplayName("재발급에 쓴 적 없이 지워진(로그아웃·폐기) 리프레시 토큰이면 401을 반환하고 세션은 끊지 않는다")
     void refresh_revokedToken_401() throws Exception {
         givenValidOldToken();
         given(refreshTokenRepository.consume("jti-old")).willReturn(null);
@@ -115,6 +133,47 @@ class AuthControllerTest {
 
         verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
         verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("재발급에 쓴 토큰이 유예 시간(3초)이 지나 다시 오면 탈취로 보고 그 사용자의 세션을 모두 끊는다")
+    void refresh_reusedToken_revokesAllSessions() throws Exception {
+        givenValidOldToken();
+        given(refreshTokenRepository.consume("jti-old")).willReturn(null);
+        given(refreshTokenRepository.rotatedAt("jti-old")).willReturn(Optional.of(NOW.minusSeconds(20 * 60)));
+
+        mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
+                .andExpect(status().isUnauthorized());
+
+        verify(userService).revokeAllSessions(eq("user1"), anyString());
+        verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    @DisplayName("재발급에 쓴 토큰이 유예 시간(3초) 안에 다시 오면 여러 탭의 동시 요청으로 보고 401만 반환한다")
+    void refresh_reusedWithinGrace_doesNotRevoke() throws Exception {
+        givenValidOldToken();
+        given(refreshTokenRepository.consume("jti-old")).willReturn(null);
+        given(refreshTokenRepository.rotatedAt("jti-old")).willReturn(Optional.of(NOW.minusMillis(500)));
+
+        mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
+                .andExpect(status().isUnauthorized());
+
+        verify(userService, never()).revokeAllSessions(anyString(), anyString());
+        verify(refreshTokenRepository, never()).save(anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    @DisplayName("유예 시간이 딱 지난 재사용도 탈취로 본다 (경계값)")
+    void refresh_reusedAtGraceBoundary_revokes() throws Exception {
+        givenValidOldToken();
+        given(refreshTokenRepository.consume("jti-old")).willReturn(null);
+        given(refreshTokenRepository.rotatedAt("jti-old")).willReturn(Optional.of(NOW.minusSeconds(3)));
+
+        mockMvc.perform(post(URL).cookie(new Cookie("refreshToken", "old-refresh")))
+                .andExpect(status().isUnauthorized());
+
+        verify(userService).revokeAllSessions(eq("user1"), anyString());
     }
 
     @Test

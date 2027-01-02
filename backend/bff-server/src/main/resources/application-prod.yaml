@@ -18,7 +18,9 @@ logging:
     arile.toy.stocksystem: info
     org.springframework.web.service: info
 
-# 운영은 https → 리프레시 토큰 쿠키 Secure
+# 운영은 https → 리프레시 토큰 쿠키 Secure, OTP 비밀값 암호화 키(TOTP_ENC_KEY) 필수
 auth:
   cookie:
     secure: true
+  totp:
+    require-key: true

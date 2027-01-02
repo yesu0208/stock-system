@@ -13,6 +13,8 @@ export interface PlaceOrderRequest {
 }
 
 export async function placeOrder(req: PlaceOrderRequest): Promise<OrderResponse> {
-    const res = await api.post<OrderResponse>('/orders', req)
+    // 주문 요청 ID 를 Idempotency-Key 로도 보냄 (서버는 둘이 다르면 400)
+    const headers = req.clientOrderId ? { 'Idempotency-Key': req.clientOrderId } : undefined
+    const res = await api.post<OrderResponse>('/orders', req, { headers })
     return res.data
 }
