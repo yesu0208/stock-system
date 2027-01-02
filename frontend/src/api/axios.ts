@@ -2,6 +2,7 @@ import axios from 'axios'
 import type { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
+import { refreshAccessTokenOnce } from './tokenRefresh'
 // import { reconnectStomp } from './stompClient'
 
 interface CustomAxiosRequestConfig extends AxiosRequestConfig {
@@ -13,6 +14,15 @@ const instance = axios.create({
     headers: { 'Content-Type': 'application/json' },
     withCredentials: true,
 })
+
+// 401 을 받은 요청에 붙어 있던 액세스 토큰
+function bearerToken(config: AxiosRequestConfig): string | null {
+    const authorization = config.headers?.Authorization
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) {
+        return null
+    }
+    return authorization.slice('Bearer '.length)
+}
 
 let isRefreshing = false
 let refreshQueue: {
@@ -42,15 +52,6 @@ instance.interceptors.response.use(
     async (error: AxiosError) => {
         const originalRequest = error.config as CustomAxiosRequestConfig
 
-        // refresh 자체가 401 → 세션 만료
-        if (
-            error.response?.status === 401 &&
-            originalRequest?.url?.includes('/auth/refresh')
-        ) {
-            setTimeout(() => tokenStorage.clear(), 0) // microtask로 MainLayout가 바로 감지
-            return Promise.reject(error)
-        }
-
         // 일반 요청 401 → refresh 시도
         if (
             error.response?.status === 401 &&
@@ -75,13 +76,8 @@ instance.interceptors.response.use(
             isRefreshing = true
 
             try {
-                const refreshRes = await instance.post<{ accessToken: string }>(
-                    '/auth/refresh',
-                    {}
-                )
-
-                const newAccessToken = refreshRes.data.accessToken
-                tokenStorage.set(newAccessToken)
+                // 다른 탭이 먼저 갱신했으면 그 토큰을 쓰고, 아니면 이 탭이 재발급 (탭·창 전체에서 한 번만)
+                const newAccessToken = await refreshAccessTokenOnce(bearerToken(originalRequest))
 
                 // // 🔥 WebSocket 재연결 (새 JWT로 CONNECT)
                 // await reconnectStomp()

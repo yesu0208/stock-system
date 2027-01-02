@@ -1,6 +1,7 @@
 import axios from './axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
+import { refreshAccessTokenOnce } from './tokenRefresh'
 
 export interface SignUpRequest { username: string; nickname: string; password: string }
 export interface UserDto { id: number; username: string }
@@ -22,9 +23,7 @@ export async function login(req: LoginRequest): Promise<LoginResponse> {
 
 // 리프레시 토큰 쿠키로 새 액세스 토큰 받기 (비밀번호 변경 직후 이 브라우저의 로그인 유지용)
 export async function refreshAccessToken(): Promise<string> {
-    const res = await axios.post<{ accessToken: string }>('/auth/refresh', {})
-    tokenStorage.set(res.data.accessToken)
-    return res.data.accessToken
+    return refreshAccessTokenOnce(tokenStorage.get())
 }
 
 // username 중복 체크
