@@ -11,4 +11,6 @@ regexes = [
   '''^eDlsi387fhsEucu7xhsEehd8fys7ejcSdFeDF92w738lfskc''',
   # JwtServiceTest 의 서명 키
   '''^0123456789abcdef0123456789abcdef$''',
+  # OrderControllerTest 의 Idempotency-Key 헤더 값 (요청마다 화면이 만드는 무작위 요청 ID 를 흉내 낸 값, 비밀값 아님)
+  '''^key-12345678$''',
 ]
