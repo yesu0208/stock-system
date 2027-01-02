@@ -419,6 +419,8 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
     const [confirmOpen, setConfirmOpen]   = useState<boolean>(false);
     const [confirmInfo, setConfirmInfo]   = useState<ConfirmInfo | null>(null);
+    // 확인 창을 열 때마다 바꿔 창을 새로 만듦 → 요청 ID 도 새로 (취소·실패 뒤 다시 열면 새 주문)
+    const [confirmSeq, setConfirmSeq]     = useState(0);
 
     const { selectedPrice } = useOrderPrice();
 
@@ -574,6 +576,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
             profitRate:   !isBuy ? profitRate   : undefined,
             estimatedAmountRaw: estimatedAmount,
         });
+        setConfirmSeq(seq => seq + 1);
         setConfirmOpen(true);
     }
 
@@ -889,6 +892,7 @@ function TradeForm({ mode }: { mode: "buy" | "sell" }) {
 
             {confirmInfo && (
                 <OrderConfirmModal
+                    key={confirmSeq}
                     open={confirmOpen}
                     onClose={() => setConfirmOpen(false)}
                     onConfirm={handleConfirmSuccess}

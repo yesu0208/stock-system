@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import ModalV2 from '../../../../components/ModalV2'
 import { placeOrder } from '../../../../api/order'
-import { newClientOrderId } from '../../../../lib/clientOrderId'
+import { newRequestId } from '../../../../lib/requestId'
 import { placeAutoOrder } from '../../../../api/autoOrder'
 import { tokenStorage } from '../../../../utils/token'
 import './OrderConfirmModal.css'
@@ -89,8 +89,9 @@ export default function OrderConfirmModal({
             profitAmount > 0 ? 'ocm__row-value--profit' :
                 profitAmount < 0 ? 'ocm__row-value--loss' : ''
 
-    // 확인 창이 열릴 때 한 번 만든 주문 요청 ID (응답을 못 받고 다시 눌러도 서버에서 중복 주문이 생기지 않음)
-    const [clientOrderId] = useState(newClientOrderId)
+    // 확인 창이 열릴 때 한 번 만든 요청 ID (응답을 못 받고 다시 눌러도 서버에서 중복 주문이 생기지 않음)
+    // 창을 열 때마다 OrderPanel 이 key 를 바꿔 새로 만들므로, 닫았다 다시 열면 새 주문
+    const [requestId] = useState(newRequestId)
 
     async function handleConfirmClick() {
         setLoading(true)
@@ -110,7 +111,7 @@ export default function OrderConfirmModal({
                     orderPrice: price,
                     orderQuantity: quantity,
                     leverageRatio: isCredit ? toLeverageRatio(leverage) : null,
-                })
+                }, requestId)
             } else {
                 await placeOrder({
                     stockCode,
@@ -119,7 +120,7 @@ export default function OrderConfirmModal({
                     orderQuantity: quantity,
                     leverageRatio: isCredit ? toLeverageRatio(leverage) : null,
                     orderExecutionType: orderType === 'market' ? 'MARKET' : 'LIMIT',
-                    clientOrderId,   // 이 확인 창에서 다시 눌러도 같은 ID
+                    clientOrderId: requestId,   // 이 확인 창에서 다시 눌러도 같은 ID
                 })
             }
 

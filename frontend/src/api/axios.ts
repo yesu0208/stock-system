@@ -1,8 +1,9 @@
 import axios from 'axios'
-import type { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios'
+import type { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { tokenStorage } from '../utils/token'
 import { disconnectStomp } from './stompClient'
 import { refreshAccessTokenOnce } from './tokenRefresh'
+import { newRequestId } from '../lib/requestId'
 // import { reconnectStomp } from './stompClient'
 
 interface CustomAxiosRequestConfig extends AxiosRequestConfig {
@@ -24,6 +25,25 @@ function bearerToken(config: AxiosRequestConfig): string | null {
     return authorization.slice('Bearer '.length)
 }
 
+const IDEMPOTENCY_HEADER = 'Idempotency-Key'
+const WRITE_METHODS = new Set(['post', 'put', 'patch', 'delete'])
+// 인증 API: 응답에 토큰·복구 코드·OTP 비밀값이 있어 서버가 저장하지 않으므로 키를 붙이지 않음
+const AUTH_PATH = /^(?:https?:\/\/[^/]+)?(?:\/api\/[^/]+)?\/(auth|users)(\/|$)/
+
+/**
+ * 변경 요청(POST·PUT·PATCH·DELETE)에 Idempotency-Key 를 붙여, 자동으로 다시 보내도(토큰 재발급·추가 인증 뒤) 서버가 한 번만 처리하게 한다.
+ *  - 호출마다 새 키라, 사용자가 다시 눌러 새로 보낸 요청은 막지 않음 → 그런 화면(주문 확인 창)은 화면이 정한 키를 넘김
+ *  - 이미 키가 있으면 그대로 둠: 화면이 정한 키 · 토큰 재발급·추가 인증 뒤 같은 요청을 다시 보낼 때
+ *  - 파일 업로드(FormData)는 붙이지 않음: 서버가 키를 쓰는 본문은 64KB 까지라 413 이 됨
+ */
+function attachIdempotencyKey(config: InternalAxiosRequestConfig) {
+    if (!WRITE_METHODS.has((config.method ?? 'get').toLowerCase())) return
+    if (config.data instanceof FormData) return
+    if (AUTH_PATH.test(config.url ?? '')) return
+    if (config.headers.has(IDEMPOTENCY_HEADER)) return
+    config.headers.set(IDEMPOTENCY_HEADER, newRequestId())
+}
+
 let isRefreshing = false
 let refreshQueue: {
     resolve: (token: string) => void
@@ -43,6 +63,8 @@ instance.interceptors.request.use(config => {
             }
         }
     }
+
+    attachIdempotencyKey(config)
 
     return config
 })
