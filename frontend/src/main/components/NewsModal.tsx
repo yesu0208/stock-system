@@ -7,8 +7,10 @@ import Spinner from "../../components/Spinner";
 
 type TabType = '뉴스' | '공시';
 
+// 네이버 뉴스 제목·요약의 <b> 태그와 &quot; 같은 HTML 엔티티를 글자로 바꿈
+// 브라우저 HTML 파서로 한 번에 해석해 태그 제거·엔티티 변환을 빠짐없이 처리 (결과는 React 텍스트로만 그림)
 const stripHtml = (str: string) =>
-    str.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#039;/g, "'");
+    new DOMParser().parseFromString(str, 'text/html').documentElement.textContent ?? '';
 
 const formatDate = (pubDate: string) => {
     try {
