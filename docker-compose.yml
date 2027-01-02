@@ -222,6 +222,7 @@ services:
       ACCOUNT_API_URL: http://account-server:8082
       STOCK_API_URL: http://stock-server:8081
       SECRET_KEY: ${SECRET_KEY}
+      TOTP_ENC_KEY: ${TOTP_ENC_KEY}
       FE_URL: ${FE_URL}
       NAVER_CLIENT_ID: ${NAVER_CLIENT_ID}
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET}
