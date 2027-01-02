@@ -342,6 +342,16 @@ class UserServiceTest {
         }
 
         @Test
+        @DisplayName("revokeAllSessions: 액세스 토큰·리프레시 토큰·열린 WebSocket 을 모두 끊는다")
+        void revokeAllSessions() {
+            userService.revokeAllSessions(USERNAME, "refresh token reuse");
+
+            verify(tokenRevocationService).revokeTokensIssuedBefore(eq(USERNAME), any());
+            verify(refreshTokenRepository).deleteAllByUsername(USERNAME);
+            verify(sessionRevocationBroadcaster).broadcast(USERNAME);
+        }
+
+        @Test
         @DisplayName("reissueRefreshToken: 이 브라우저에 새 리프레시 토큰을 저장하고 쿠키로 내려준다")
         void reissueRefreshToken() {
             UserEntity entity = givenUser();

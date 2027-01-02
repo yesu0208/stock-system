@@ -138,15 +138,24 @@ public class UserService implements UserDetailsService {
         userEntity.changePassword(bCryptPasswordEncoder.encode(request.newPassword()));
 
         // 비밀번호를 바꾸면 이전에 발급된 토큰(다른 기기 포함)은 더 쓸 수 없게 (커밋 후)
-        //  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 모든 인스턴스에서 끊음(재연결 때 다시 확인)
+        revokeAllSessions(username, "password changed");
+
+        return UserDto.fromEntity(userEntity);
+    }
+
+    /**
+     * 이 사용자의 모든 세션을 끊음 (트랜잭션 안에서 부르면 커밋 뒤에)
+     *  - 액세스 토큰: 지금 이전 발급분 무효 / 리프레시 토큰: 전부 삭제 / 열린 WebSocket: 모든 인스턴스에서 끊음(재연결 때 다시 확인)
+     * @param reason 로그에 남길 이유 (비밀번호 변경, 리프레시 토큰 재사용 등)
+     */
+    public void revokeAllSessions(String username, String reason) {
         Instant revokedAt = Instant.now();
         AfterCommit.run("revoke tokens " + username, () -> {
             tokenRevocationService.revokeTokensIssuedBefore(username, revokedAt);
             refreshTokenRepository.deleteAllByUsername(username);
             sessionRevocationBroadcaster.broadcast(username);
+            log.info("Revoked all sessions. username={}, reason={}", username, reason);
         });
-
-        return UserDto.fromEntity(userEntity);
     }
 
     @Transactional

@@ -37,6 +37,9 @@ auth:
   cookie:
     secure: ${AUTH_COOKIE_SECURE:false}
     same-site: Strict
+  refresh:
+    # 재발급에 쓴 리프레시 토큰이 이 시간 안에 다시 오면 여러 탭의 동시 요청으로 보고 세션을 끊지 않음 (0s 면 유예 없음)
+    reuse-grace: 3s
 
 account:
   initial-balance: 1000000000
