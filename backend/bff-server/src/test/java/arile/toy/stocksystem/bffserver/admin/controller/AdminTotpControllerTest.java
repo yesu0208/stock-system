@@ -7,6 +7,7 @@ import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.security.stepup.StepUpService;
 import arile.toy.stocksystem.bffserver.security.totp.TotpService;
+import arile.toy.stocksystem.bffserver.security.totp.TotpService.Status;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
 import org.junit.jupiter.api.DisplayName;
@@ -25,6 +26,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -35,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AdminTotpControllerTest {
 
     private static final String URL = "/api/v1/admin/users/user7/totp-reset";
+    private static final String STATUS_URL = "/api/v1/admin/users/user7/totp";
 
     @Autowired
     private MockMvc mockMvc;
@@ -85,6 +88,28 @@ class AdminTotpControllerTest {
     @DisplayName("일반 사용자는 403")
     void forbidden() throws Exception {
         mockMvc.perform(post(URL).with(user("user1").roles("USER")))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(totpService);
+    }
+
+    @Test
+    @DisplayName("관리자는 사용자의 2단계 인증 사용 여부와 남은 복구 코드 수를 본다 (조회라 추가 인증 없음)")
+    void totpStatus() throws Exception {
+        given(totpService.status("user7")).willReturn(new Status(true, 3));
+
+        mockMvc.perform(get(STATUS_URL).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.recoveryCodesLeft").value(3));
+
+        verifyNoInteractions(stepUpService);
+    }
+
+    @Test
+    @DisplayName("일반 사용자는 다른 사용자의 2단계 인증 상태를 볼 수 없다 (403)")
+    void totpStatus_forbidden() throws Exception {
+        mockMvc.perform(get(STATUS_URL).with(user("user1").roles("USER")))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(totpService);
