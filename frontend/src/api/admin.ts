@@ -7,6 +7,7 @@ import type { AutoOrderResponseMessage } from '../types/autoOrder'
 import type { OtocoResponseMessage } from '../types/otoco'
 import type { TrailingStopResponseMessage } from '../types/trailingStop'
 import type { AlertResponseMessage } from '../types/alert'
+import type { TotpStatus } from './totp'
 
 export async function getAllUsersAdmin(): Promise<UserDto[]> {
     const res = await instance.get<UserDto[]>('/admin/users')
@@ -16,6 +17,18 @@ export async function getAllUsersAdmin(): Promise<UserDto[]> {
 export async function getUserAdmin(username: string): Promise<UserDto> {
     const res = await instance.get<UserDto>(`/admin/users/${username}`)
     return res.data
+}
+
+// 사용자의 2단계 인증 사용 여부·남은 복구 코드 수 (복구 코드가 남았으면 해제 대신 복구 코드로 로그인 안내)
+export async function getUserTotpAdmin(username: string): Promise<TotpStatus> {
+    const res = await instance.get<TotpStatus>(`/admin/users/${username}/totp`)
+    return res.data
+}
+
+// 2단계 인증 해제 (휴대폰·복구 코드를 모두 잃은 사용자): 사용자의 모든 로그인이 끊김
+//  본인 확인(428)이 필요하고, 2단계 인증을 쓰지 않는 사용자면 409
+export async function resetUserTotpAdmin(username: string): Promise<void> {
+    await instance.post(`/admin/users/${username}/totp-reset`)
 }
 
 export async function getUserAccountAdmin(username: string): Promise<AccountResponse> {
