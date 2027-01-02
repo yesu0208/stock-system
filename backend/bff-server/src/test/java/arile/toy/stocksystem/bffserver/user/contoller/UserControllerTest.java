@@ -253,7 +253,7 @@ class UserControllerTest {
         }
 
         @ParameterizedTest(name = "page={0} → {1}")
-        @CsvSource({"1, 0", "3, 2", "0, 0"})
+        @CsvSource({"1, 0", "3, 2", "0, 0", "-2147483648, 0"})
         @DisplayName("GET /users/rank/history: 1부터 시작하는 페이지를 0부터로 바꿔 조회한다 (0 이하는 0)")
         void getRankHistory(int page, int zeroBased) throws Exception {
             given(adminAccessService.resolveTargetUsername(any(), any())).willReturn("user1");

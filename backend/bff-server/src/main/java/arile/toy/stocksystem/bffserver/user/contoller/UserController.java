@@ -115,7 +115,8 @@ public class UserController {
 
         String targetUsername = adminAccessService.resolveTargetUsername(user, username);
 
-        int zeroBasedPage = Math.max(page - 1, 0);
+        // 1부터 시작하는 페이지를 0부터로 (1 이하는 0). 빼기 전에 범위를 확인해 int 최솟값에서 넘치지 않게 함
+        int zeroBasedPage = page > 1 ? page - 1 : 0;
 
         RankHistoryResponse response = rankApiClient.getRankHistory(targetUsername, zeroBasedPage, size);
 
