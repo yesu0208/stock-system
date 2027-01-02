@@ -255,7 +255,9 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
                 {view === "codes" && (
                     <>
                         <p className="totp__desc totp__desc--center">
-                            복구 코드입니다. 휴대폰이 없을 때 인증 번호 대신 쓸 수 있고, 각 코드는 한 번만 쓸 수 있습니다.
+                            복구 코드입니다.<br />
+                            휴대폰이 없을 때 인증 번호 대신 쓸 수 있고,<br />
+                            각 코드는 한 번만 쓸 수 있습니다.
                         </p>
                         <ul className="totp__codes">
                             {recoveryCodes.map((c) => <li key={c}><code>{c}</code></li>)}
@@ -285,10 +287,13 @@ export default function TotpModal({ open, onClose, onChanged }: Props) {
 
                 {view === "on" && status && (
                     <>
-                        <p className="totp__desc">
+                        <p className="totp__desc totp__desc--center">
                             <strong className="totp__on">사용 중</strong> · 복구 코드 {status.recoveryCodesLeft}개 남음
                         </p>
-                        <p className="totp__desc">끄거나 복구 코드를 새로 받으려면 인증 번호(또는 복구 코드)를 입력하세요.</p>
+                        <p className="totp__desc totp__desc--center">
+                            끄거나 복구 코드를 새로 받으려면<br />
+                            인증 번호(또는 복구 코드)를 입력하세요.
+                        </p>
                         <input
                             className="totp__input"
                             value={code}
