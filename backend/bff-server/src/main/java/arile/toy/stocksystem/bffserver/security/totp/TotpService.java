@@ -146,6 +146,19 @@ public class TotpService {
         return issueRecoveryCodes(username);
     }
 
+    /**
+     * 관리자 해제: 휴대폰과 복구 코드를 모두 잃은 사용자의 비밀값·복구 코드·실패 기록을 지움 (등록 중이던 것도 지움)
+     * @return 해제 전에 2단계 인증이 켜져 있었는지
+     */
+    @Transactional
+    public boolean reset(String username) {
+        boolean wasEnabled = isEnabled(username);
+        recoveryCodeRepository.deleteByUsername(username);
+        userTotpRepository.findById(username).ifPresent(userTotpRepository::delete);
+        redisTemplate.delete(List.of(FAIL_PREFIX + username, LAST_STEP_PREFIX + username));
+        return wasEnabled;
+    }
+
     /** OTP 번호만 확인 (추가 인증). 틀리면 TotpCodeMismatchException, 잠겼으면 TotpLockedException */
     @Transactional(readOnly = true)
     public void verifyCode(String username, String code) {

@@ -327,6 +327,27 @@ class TotpServiceTest {
     }
 
     @Test
+    @DisplayName("관리자 해제: 비밀값·복구 코드·실패 기록을 지우고, 켜져 있었는지 돌려준다")
+    void reset() {
+        UserTotpEntity entity = givenTotp(true);
+
+        assertThat(service.reset(USER)).isTrue();
+
+        verify(recoveryCodeRepository).deleteByUsername(USER);
+        verify(userTotpRepository).delete(entity);
+        verify(redisTemplate).delete(List.of("totp:fail:" + USER, "totp:last:" + USER));
+    }
+
+    @Test
+    @DisplayName("관리자 해제: 쓰지 않던 사용자면 false (등록 중이던 것은 지움)")
+    void resetNotEnabled() {
+        UserTotpEntity pending = givenTotp(false);
+
+        assertThat(service.reset(USER)).isFalse();
+        verify(userTotpRepository).delete(pending);
+    }
+
+    @Test
     @DisplayName("상태: 켜져 있으면 남은 복구 코드 개수, 꺼져 있으면 0")
     void status() {
         given(userTotpRepository.findById(USER)).willReturn(Optional.empty());
