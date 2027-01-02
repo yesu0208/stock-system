@@ -5,6 +5,7 @@ name: CodeQL
 # - javascript-typescript: 프론트엔드를 빌드 없이 분석
 # - actions: GitHub 워크플로 파일의 위험한 설정 분석
 # 결과는 Security 탭 Code scanning 에만 올리고 PR 을 막지 않는다
+# 분석에서 뺀 규칙과 그 이유는 .github/codeql/codeql-config.yml 에 적는다
 on:
   workflow_dispatch:
   pull_request:
@@ -57,6 +58,7 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
+          config-file: ./.github/codeql/codeql-config.yml
 
       # CodeQL 이 컴파일 과정을 지켜봐야 하므로 데몬·빌드 캐시 없이 운영 코드를 새로 컴파일한다
       - name: 백엔드 컴파일
