@@ -113,7 +113,8 @@ class TotpControllerTest {
         given(totpService.enable("user3", "123456")).willThrow(new TotpLockedException());
         mockMvc.perform(post(BASE + "/enable").with(user("user3"))
                         .contentType(MediaType.APPLICATION_JSON).content(CODE_BODY))
-                .andExpect(status().isTooManyRequests());
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value("인증 번호를 5번 이상 틀려\n10분 동안 확인할 수 없습니다."));
     }
 
     @Test

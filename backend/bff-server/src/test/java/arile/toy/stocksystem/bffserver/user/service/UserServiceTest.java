@@ -411,6 +411,7 @@ class UserServiceTest {
 
             assertThatThrownBy(() -> userService.authenticateWithOtp(new OtpLoginRequest("old-ticket", "123456"), new MockHttpServletResponse()))
                     .isInstanceOf(ClientErrorException.class)
+                    .hasMessage("로그인 확인 시간이 지났습니다.\n처음부터 다시 로그인해 주세요.")
                     .extracting("status").isEqualTo(HttpStatus.GONE);
 
             verifyNoInteractions(totpService, jwtService);

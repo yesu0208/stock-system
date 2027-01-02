@@ -124,7 +124,7 @@ public class UserService implements UserDetailsService {
      */
     public UserAuthenticationResponse authenticateWithOtp(OtpLoginRequest request, HttpServletResponse response) {
         String username = loginOtpTicketStore.find(request.otpTicket())
-                .orElseThrow(() -> new ClientErrorException(HttpStatus.GONE, "로그인 확인 시간이 지났습니다. 처음부터 다시 로그인해 주세요."));
+                .orElseThrow(() -> new ClientErrorException(HttpStatus.GONE, "로그인 확인 시간이 지났습니다.\n처음부터 다시 로그인해 주세요."));
         try {
             totpService.verifyCodeOrRecovery(username, request.code());
         } catch (TotpLockedException e) {
