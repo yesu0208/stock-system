@@ -49,6 +49,13 @@ public class UserController {
         return ResponseEntity.ok(userAuthenticationResponse);
     }
 
+    @PostMapping("/authenticate/otp")
+    public ResponseEntity<UserAuthenticationResponse> authenticateWithOtp(
+            @Valid @RequestBody OtpLoginRequest otpLoginRequest,
+            HttpServletResponse response) {
+        return ResponseEntity.ok(userService.authenticateWithOtp(otpLoginRequest, response));
+    }
+
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
             @CookieValue(name = "refreshToken", required = false) String refreshToken,

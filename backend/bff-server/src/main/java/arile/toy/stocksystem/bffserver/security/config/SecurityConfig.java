@@ -49,7 +49,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(requests ->
                         requests
-                                .requestMatchers(HttpMethod.POST, "/api/*/users", "/api/*/users/authenticate", "/api/*/auth/refresh")
+                                .requestMatchers(HttpMethod.POST, "/api/*/users", "/api/*/users/authenticate", "/api/*/users/authenticate/otp", "/api/*/auth/refresh")
                                 .permitAll()
                                 .requestMatchers(HttpMethod.GET, "/api/*/users/check-username")
                                 .permitAll()
