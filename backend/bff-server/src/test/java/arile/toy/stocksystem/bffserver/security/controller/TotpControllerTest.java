@@ -1,6 +1,7 @@
 package arile.toy.stocksystem.bffserver.security.controller;
 
 import arile.toy.stocksystem.bffserver.exception.ClientErrorException;
+import arile.toy.stocksystem.bffserver.exception.stepup.StepUpRequiredException;
 import arile.toy.stocksystem.bffserver.exception.totp.TotpCodeMismatchException;
 import arile.toy.stocksystem.bffserver.exception.totp.TotpLockedException;
 import arile.toy.stocksystem.bffserver.security.config.JwtAuthenticationEntryPoint;
@@ -10,6 +11,7 @@ import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.security.totp.TotpService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
+import arile.toy.stocksystem.bffserver.security.stepup.StepUpService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +47,7 @@ class TotpControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean private TotpService totpService;
+    @MockitoBean private StepUpService stepUpService;   // 위험한 작업의 추가 인증 (StepUpInterceptor)
     @MockitoBean private JwtService jwtService;
     @MockitoBean private TokenRevocationService tokenRevocationService;   // JwtAuthenticationFilter 의존성
     @MockitoBean private UserService userService;
@@ -90,6 +93,17 @@ class TotpControllerTest {
         given(totpService.setup("user2")).willThrow(new ClientErrorException(HttpStatus.CONFLICT, "이미 2단계 인증을 쓰고 있습니다."));
         mockMvc.perform(post(BASE + "/setup").with(user("user2")))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("등록 시작은 추가 인증이 필요하다 (토큰만 훔친 사람이 자기 OTP 앱으로 켜지 못하게), 없으면 428")
+    void setupRequiresStepUp() throws Exception {
+        willThrow(new StepUpRequiredException()).given(stepUpService).require("user1", null);
+
+        mockMvc.perform(post(BASE + "/setup").with(user("user1")))
+                .andExpect(status().isPreconditionRequired());
+
+        verifyNoInteractions(totpService);
     }
 
     @Test

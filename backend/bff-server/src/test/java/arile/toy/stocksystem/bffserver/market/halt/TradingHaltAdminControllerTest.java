@@ -6,6 +6,7 @@ import arile.toy.stocksystem.bffserver.security.service.JwtService;
 import arile.toy.stocksystem.bffserver.security.service.TokenRevocationService;
 import arile.toy.stocksystem.bffserver.user.notifier.SlackNotifier;
 import arile.toy.stocksystem.bffserver.user.service.UserService;
+import arile.toy.stocksystem.bffserver.security.stepup.StepUpService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,7 @@ class TradingHaltAdminControllerTest {
     @Autowired private MockMvc mockMvc;
 
     @MockitoBean private TradingHaltAdminService tradingHaltAdminService;
+    @MockitoBean private StepUpService stepUpService;   // 위험한 작업의 추가 인증 (StepUpInterceptor)
     @MockitoBean private JwtService jwtService;
     @MockitoBean private TokenRevocationService tokenRevocationService;
     @MockitoBean private UserService userService;
