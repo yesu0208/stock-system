@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -12,6 +13,7 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Date;
@@ -125,6 +127,41 @@ class JwtServiceTest {
         @DisplayName("형식이 깨진 토큰이면 예외를 던진다")
         void malformed_throws() {
             assertThatThrownBy(() -> jwtService.getUsernameFromAccessToken("not.a.jwt"))
+                    .isInstanceOf(JwtException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("받지 않는 토큰 형식")
+    class RejectedFormats {
+
+        @Test
+        @DisplayName("압축(zip)된 토큰은 올바른 키로 서명됐어도 압축을 풀기 전에 거부한다")
+        void compressedJws_rejected() {
+            String compressed = Jwts.builder()
+                    .subject("user1")
+                    .claim("type", "access")
+                    .expiration(future())
+                    .compressWith(Jwts.ZIP.DEF)
+                    .signWith(KEY)
+                    .compact();
+
+            assertThatThrownBy(() -> jwtService.getUsernameFromAccessToken(compressed))
+                    .isInstanceOf(UnsupportedJwtException.class);
+        }
+
+        @Test
+        @DisplayName("암호화된 토큰(JWE)은 같은 키로 암호화됐어도 복호화하지 않고 거부한다")
+        void jwe_rejected() {
+            String encrypted = Jwts.builder()
+                    .subject("user1")
+                    .claim("type", "access")
+                    .expiration(future())
+                    .compressWith(Jwts.ZIP.DEF)
+                    .encryptWith(new SecretKeySpec(KEY_BYTES, "AES"), Jwts.ENC.A256GCM)
+                    .compact();
+
+            assertThatThrownBy(() -> jwtService.getUsernameFromAccessToken(encrypted))
                     .isInstanceOf(JwtException.class);
         }
     }

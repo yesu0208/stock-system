@@ -3,6 +3,7 @@ package arile.toy.stocksystem.bffserver.security.service;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
@@ -27,9 +28,19 @@ public class JwtService {
     private static final long REFRESH_VALIDITY = 7 * 24 * 60 * 60 * 1000;
 
     private final SecretKey key;
+    private final JwtParser parser;
 
     public JwtService(@Value("${jwt.secret-key}") String key) {
         this.key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(key));
+        // 이 서버가 발급하는 형식(HMAC 서명 JWS, 압축 없음)만 받는다
+        // - 압축(zip) 알고리즘을 비워 압축된 토큰은 압축을 풀기 전에 거부 (압축 폭탄으로 메모리를 고갈시키는 공격 방지)
+        // - 암호화(enc)·키 관리(key) 알고리즘을 비워 JWE 는 복호화 단계에 들어가지 않고 거부
+        this.parser = Jwts.parser()
+                .verifyWith(this.key)
+                .zip().clear().and()
+                .enc().clear().and()
+                .key().clear().and()
+                .build();
     }
 
     public String generateAccessToken(UserDetails userDetails) {
@@ -120,11 +131,7 @@ public class JwtService {
 
     private Claims parseClaims(String token) {
         try {
-            return Jwts.parser()
-                    .verifyWith(key)
-                    .build()
-                    .parseSignedClaims(token)
-                    .getPayload();
+            return parser.parseSignedClaims(token).getPayload();
         } catch (ExpiredJwtException e) {
             logger.warn("JWT expired at {}. Current time: {}. Allowed clock skew: {}ms",
                     e.getClaims().getExpiration(),
